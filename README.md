@@ -1,6 +1,6 @@
 # Breach
 
-A neon arena first-person shooter for [Omarchy](https://omarchy.org)'s Game Vibes. Fight sector after sector of a hostile grid, pick an upgrade after each one, and topple a boss every fifth sector: a Warden and the Thumper by turns. It runs endlessly: your score and the furthest sector you reach are saved, along with your best runs.
+A neon arena first-person shooter for [Omarchy](https://omarchy.org)'s Game Vibes. Fight sector after sector of a hostile grid, pick an upgrade after each one, and topple a boss every fifth sector: a Warden and the Thumper by turns. It runs endlessly: your score and the furthest sector you reach are saved, along with your best runs, and a run in progress is saved at the start of every sector so you can pick it up later.
 
 It's one HTML file built on three.js. It takes on your desktop's Omarchy theme, with glowing bloom in dark themes.
 
@@ -28,6 +28,7 @@ Breach then appears in Game Vibes in the app launcher (Super + Space).
 | Shift | Dash, untouchable while dashing |
 | E | Nova blast, charged by kills |
 | 1 2 3 | Pick an upgrade after a sector (or ← → and Space, or click) |
+| N (title screen) | Discard a saved run and start a new one |
 | [ ] | Mouse sensitivity |
 | ? | Settings and controls |
 | Esc / P | Pause and resume |
@@ -43,5 +44,6 @@ Breach then appears in Game Vibes in the app launcher (Super + Space).
 - **Jumping.** Rings and beams that travel along the floor can only be jumped, or dashed through. A JUMP warning closes in under the crosshair as one approaches, and turns red at the moment to jump.
 - **Weapon mods.** Enemies sometimes drop Scatter (a shotgun that loads shell by shell), a Railgun, or Storm (a rapid-fire minigun). A mod lasts until the sector ends, and each has its own crosshair and recoil.
 - **Ammo.** Ammo is limited, and enemies drop more when you run low. When you're completely out, a last-chance reload appears. Miss it, and you have to reach an ammo cache somewhere in the arena while enemies hunt you.
+- **Saved runs.** The run is saved at the start of each sector you reach: sector, score, health, upgrades, ammo and difficulty. Leave or reload mid-run and the title screen offers to resume it (Space) at the start of that sector, or to start fresh (N). Dying ends the run and clears the save.
 - **Settings.** Mouse sensitivity, invert Y, field of view, volume, music, screen shake, difficulty, auto reload, bloom and an FPS counter.
 - **Difficulty.** Easy, Normal or Hard, set in the settings and locked in when a run starts. Each step changes how hard enemies hit, how tough, fast, numerous and trigger-happy they are, how often repairs and ammo drop, how many spare magazines you start with, how wide the reload windows are, and how much every point is worth: Easy scores ×0.6, Hard ×1.6. Past runs show which mode they were played on.
