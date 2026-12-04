@@ -161,13 +161,10 @@
   /* A diamond that springs out of the crosshair on a kill. */
   #killring { left: 50%; top: 50%; width: 30px; height: 30px; margin: -16px 0 0 -16px; border: 2px solid var(--accent); border-radius: 3px; opacity: 0; box-shadow: 0 0 10px var(--accent); will-change: transform, opacity; }
 </style>
-<!-- One pinned three.js version. Addons, if any, come from the same version. -->
-<script type="importmap">
-{ "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.min.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"
-} }
-</script>
+<!-- three.js 0.180 and its bloom passes, as one global THREE. Game Vibes keeps
+     three.min.js beside the games, since a page opened from a file can load a
+     script next to it but not a module. -->
+<script src="../three.min.js"></script>
 </head>
 <body>
 <div id="flash" class="layer"></div>
@@ -216,7 +213,8 @@
 <div id="title" class="screen show"><div>
   <h1>BREACH</h1>
   <p class="tagline">Break the grid · Topple its bosses</p>
-  <p class="deploy">Click or press <span class="key">Space</span> to deploy</p>
+  <p class="deploy" id="deploy">Click or press <span class="key">Space</span> to deploy</p>
+  <p class="small" id="resume-line" hidden><span id="resume-info"></span> · <span class="key">N</span> new run</p>
   <p class="small" id="title-best"></p>
   <table class="runs" id="runs-title" hidden></table>
   <p class="small dim"><span id="runs-hint"><span class="key">R</span> past runs · </span><span class="key">?</span> settings &amp; controls</p>
@@ -253,6 +251,7 @@
       <tr><td class="key">Right click</td><td>Aim down sights (hold): zoom, steadier aim</td></tr>
       <tr><td class="key">E</td><td>Nova blast, charged by kills</td></tr>
       <tr><td class="key">1 2 3</td><td>Pick an upgrade after a sector</td></tr>
+      <tr><td class="key">N</td><td>On the title: drop a saved run, start a new one</td></tr>
       <tr><td class="key">[ ]</td><td>Mouse sensitivity</td></tr>
       <tr><td class="key">Esc / P</td><td>Pause, resume, back to all games</td></tr>
       <tr><td class="key">M</td><td>Sound on or off</td></tr>
@@ -263,7 +262,6 @@
 </div></div>
 
 <script type="module">
-import * as THREE from 'three';
 
 // =============================================================================
 // SETTINGS — change these.
@@ -284,7 +282,7 @@ const KEY_REPEAT = false;                 // true: a held move key repeats, for 
 // =============================================================================
 // THE FRAME, PART ONE: what the game builds on. Keep it; change only ACTIONS, the camera,
 // the lights and the fog. The game may use: renderer, scene, camera, sun, fitCamera, saved,
-// random, isHeld, wasPressed, pointer, wasClicked, pick, pickPlane, sound, noise,
+// FIXED_SEED, random, isHeld, wasPressed, pointer, wasClicked, pick, pickPlane, sound, noise,
 // score, best, state, shake, $. Names starting with _ are the frame's alone.
 // =============================================================================
 
@@ -311,9 +309,11 @@ for (const [key, value] of Object.entries(PALETTE)) document.documentElement.sty
 const saved = {
   get(key, fallback) { try { const v = JSON.parse(localStorage.getItem(`omarchy-game:${NAME}:${key}`)); return v ?? fallback; } catch { return fallback; } },
   set(key, value) { try { localStorage.setItem(`omarchy-game:${NAME}:${key}`, JSON.stringify(value)); } catch {} },
+  remove(key) { try { localStorage.removeItem(`omarchy-game:${NAME}:${key}`); } catch {} },
 };
 
 // Seeded randomness, so #seed=1 plays the same round on every run.
+const FIXED_SEED = launchParam('seed') !== null;
 let _seed = Number(launchParam('seed') ?? Date.now()) >>> 0;
 function random() {
   _seed = (_seed + 0x6d2b79f5) >>> 0;
@@ -392,7 +392,7 @@ const ACTIONS = {
   left: ['KeyA'], right: ['KeyD'], up: ['ArrowUp', 'KeyW'], down: ['ArrowDown', 'KeyS'],
   turnLeft: ['ArrowLeft'], turnRight: ['ArrowRight'], dash: ['ShiftLeft', 'ShiftRight'], nova: ['KeyE'], reload: ['KeyR'], fire: ['KeyF', 'Enter'], jump: ['Space'],
   pick1: ['Digit1'], pick2: ['Digit2'], pick3: ['Digit3'], sensDown: ['BracketLeft'], sensUp: ['BracketRight'],
-  action: ['Space', 'Enter'], pause: ['Escape', 'KeyP'], leave: ['KeyQ'], mute: ['KeyM'], help: ['Slash'],
+  newRun: ['KeyN'], action: ['Space', 'Enter'], pause: ['Escape', 'KeyP'], leave: ['KeyQ'], mute: ['KeyM'], help: ['Slash'],
 };
 const _held = new Set(), _pressed = new Set(), _stepPressed = new Set();
 let _inStep = false;
@@ -768,11 +768,26 @@ let _helpFrom = 'title';
 //   random()           use instead of Math.random(), so #seed=1 plays the same round every time
 //   endRound(won, { title, detail })   call when the round is lost (false) or won (true)
 // =============================================================================
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+const { EffectComposer, RenderPass, UnrealBloomPass, OutputPass } = THREE;
+
+// Bake static pieces into one geometry: the attributes they all share, and an index when they all have one.
+function mergeGeometries(geometries) {
+  const names = Object.keys(geometries[0].attributes).filter(n => geometries.every(g => g.attributes[n]));
+  const indexed = geometries.every(g => g.index);
+  const merged = new THREE.BufferGeometry(), index = [];
+  let offset = 0;
+  for (const name of names) {
+    const size = geometries[0].attributes[name].itemSize, data = [];
+    for (const g of geometries) { const a = g.attributes[name]; for (let i = 0; i < a.count; i++) for (let k = 0; k < size; k++) data.push(a.getComponent(i, k)); }
+    merged.setAttribute(name, new THREE.Float32BufferAttribute(data, size));
+  }
+  if (indexed) {
+    for (const g of geometries) { for (let i = 0; i < g.index.count; i++) index.push(g.index.getX(i) + offset); offset += g.attributes.position.count; }
+    merged.setIndex(index);
+  }
+  for (const g of geometries) g.dispose();
+  return merged;
+}
 
 // Breach: a first-person arena shooter. Each sector is an arena of cover with waves of enemies
 // teleporting in; clear every wave, pick one of three upgrades, and go on. Every fifth sector
@@ -909,6 +924,22 @@ let _warnLvl = 0, hazardT = Infinity, bossAmmoT = 0, reserve = 0, modReserve = 0
 let adsHeld = false, adsK = 0, kickDebt = 0, sinceShot = 1, shellT = 0;
 let mouseFire = false, wantMouse = false, lockLost = false, lockLostAt = 0;
 let bestSector = saved.get('bestSector', 0);
+// The run in progress, saved at the start of every sector (so after each upgrade is chosen): a reload,
+// or a trip back to Game Vibes, resumes at that sector's start. None of it under #seed=, which stays
+// a fixed replay and never touches a real save.
+const validCheckpoint = c => c && Number.isInteger(c.sector) && c.sector >= 1 && Number.isFinite(c.score) && Number.isFinite(c.hp) && c.hp > 0
+  && c.stats && typeof c.stats === 'object' && c.levels && typeof c.levels === 'object' && DIFFS[c.diff] ? c : null;
+let checkpoint = FIXED_SEED ? null : validCheckpoint(saved.get('state', null));
+function saveCheckpoint() {
+  if (FIXED_SEED) return;
+  checkpoint = JSON.parse(JSON.stringify({ sector, layout: lastLayout, score, hp, stats, levels, kills, shots, hits, nova, runTime, perfects, ammo, reserve, diff: runDiff }));
+  saved.set('state', checkpoint);
+}
+function clearCheckpoint() {
+  if (FIXED_SEED) return;
+  checkpoint = null;
+  saved.remove('state');
+}
 let enemies = [], boxes = [], walls = [];
 let hudX = 0, hudY = 0, hudLX = 0, hudLZ = 0, hudLY = 0, speedT = 0, killT = 0, killCrit = false;
 let bannerT = 0, hitT = 0, dmgT = 0, dmgAngle = 0, flashT = 0, muzzleT = 0, roll = 0, fov = 75;
@@ -1375,7 +1406,7 @@ function build() {
   addEventListener('keydown', event => {
     if (!wantMouse || locked() || ['Escape', 'KeyP', 'KeyQ', 'KeyM', 'Slash'].includes(event.code)) return;
     if (state === 'playing' && phase === 'upgrade' && !['Digit1', 'Digit2', 'Digit3', 'Space', 'Enter'].includes(event.code)) return;
-    if (state === 'playing' || ((state === 'title' || state === 'over') && ['Space', 'Enter'].includes(event.code))) lock();
+    if (state === 'playing' || ((state === 'title' || state === 'over') && ['Space', 'Enter'].includes(event.code)) || (state === 'title' && event.code === 'KeyN' && checkpoint)) lock();
   });
   ui.cards.addEventListener('mouseover', event => {
     const b = event.target.closest('button');
@@ -1425,9 +1456,19 @@ ui.titleBest = () => {
   if (career?.runs && table.caption) table.caption.textContent = `TOP RUNS · ${fmt(career.runs)} RUN${career.runs === 1 ? '' : 'S'} · ${fmt(career.kills ?? 0)} KILLS`;
   table.hidden = !runsShown || !runs.length;
   $('runs-hint').hidden = !runs.length;
+  // A saved run: Space carries it on, N throws it away and deploys afresh.
+  $('deploy').innerHTML = checkpoint ? 'Click or press <span class="key">Space</span> to resume' : 'Click or press <span class="key">Space</span> to deploy';
+  $('resume-line').hidden = !checkpoint;
+  if (checkpoint) $('resume-info').textContent = `Sector ${checkpoint.sector} · ${fmt(checkpoint.score)} points · ${DIFFS[checkpoint.diff].name}`;
 };
 // The title screen's own key: R shows or hides past runs (and does not start a round).
 function screenInput(code) {
+  if (code === 'KeyN' && state === 'title' && checkpoint) {
+    clearCheckpoint();
+    ui.titleBest();
+    startRound();
+    return true;
+  }
   if (code !== 'KeyR' || state !== 'title' || !loadRuns().length) return false;
   runsShown = !runsShown;
   ui.titleBest();
@@ -1777,7 +1818,21 @@ function reset() {
   for (let n = 1; n < start; n++) levelUpRandomly();
   weapon = null; emerg = null; scavenging = false; modReserve = 0;
   ammo = stats.mag; reserve = stats.mag * DF.mags;
+  if (played && checkpoint) return resumeRun(checkpoint);
   startSector(start);
+}
+
+// Carry on a saved run from the start of its sector, with everything it had then.
+function resumeRun(c) {
+  runDiff = c.diff; DF = DIFFS[runDiff];
+  stats = { ...baseStats(), ...c.stats };
+  levels = { ...c.levels };
+  hp = Math.min(c.hp, stats.maxHp); score = c.score; kills = c.kills ?? 0; shots = c.shots ?? 0; hits = c.hits ?? 0;
+  nova = c.nova ?? 0; runTime = c.runTime ?? 0; perfects = c.perfects ?? 0;
+  ammo = 0; reserve = 0;
+  startSector(c.sector, c.layout);
+  ammo = c.ammo ?? stats.mag; reserve = c.reserve ?? 0;
+  saveCheckpoint();
 }
 
 // #sector=N starts further in, with as many upgrades as a player would have picked on the way.
@@ -1801,12 +1856,12 @@ function clearWorld() {
   bossRef = null;
 }
 
-function startSector(n) {
+function startSector(n, layoutKey = null) {
   sector = n;
   waves = n % 5 === 0 ? 2 : n <= 2 ? 2 : n <= 6 ? 3 : 4;
   wave = 0; queue = []; spawnClock = 0; waveGap = 0;
   clearWorld();
-  const layout = layoutFor(n);
+  const layout = LAYOUTS[layoutKey] ? LAYOUTS[lastLayout = layoutKey] : layoutFor(n);
   buildArena(layout);
   px = 0; pz = SPAWN_Z; pvx = 0; pvz = 0; yaw = 0; pitch = 0;
   phase = 'intro'; phaseT = 0; sectorTime = 0; flawless = true;
@@ -1818,6 +1873,7 @@ function startSector(n) {
   const fresh = { 2: TYPES.crawler.name, 3: 'CHARGERS', 4: 'BRUTES', 6: `${TYPES.sniper.name} & ${TYPES.thumper.name}`, 7: TYPES.bulwark.name }[n];
   banner(`SECTOR ${n}`, n % 5 === 0 ? `${layout.name} · ${n % 10 === 0 ? 'THE THUMPER' : 'A WARDEN'} AWAITS` : fresh ? `${layout.name} · NEW: ${fresh}` : layout.name, 2.4);
   if (n > bestSector && booted && played) { bestSector = n; saved.set('bestSector', n); ui.titleBest(); }
+  if (played) saveCheckpoint();       // the checkpoint: every sector a run reaches, never the title's backdrop
   if (state === 'playing') SFX.sectorStart();
 }
 
@@ -2395,6 +2451,7 @@ function die() {
   // Keep the run: the best eight by score, and a career tally.
   const run = { score: Math.round(score), sector, kills, acc, time: Math.round(runTime), mode: runDiff, date: Date.now() };
   runOn = false;
+  clearCheckpoint();
   const runs = loadRuns();
   runs.push(run);
   runs.sort((a, b) => b.score - a.score);
