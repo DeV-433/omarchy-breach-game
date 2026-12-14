@@ -365,7 +365,7 @@ const formatScore = value => Math.floor(value).toLocaleString();
 // =============================================================================
 // THE FRAME, PART ONE: what the game builds on. Keep it; change only ACTIONS, the camera,
 // the lights and the fog. The game may use: renderer, scene, camera, sun, saved,
-// FIXED_SEED, random, isHeld, wasPressed, sound, noise,
+// FIXED_SEED, random, isHeld, wasPressed,
 // score, best, state, shake, $. Names starting with _ are the frame's alone.
 // =============================================================================
 
@@ -484,7 +484,11 @@ document.addEventListener('mousedown', event => { if (event.target.closest('butt
 // Sound, synthesized so the game stays one file. Browsers allow it only after a key press or click.
 let _audio = null, _muted = saved.get('muted', false);
 function _unlockSound() {
-  try { _audio ??= new AudioContext(); _audio.resume(); } catch {}
+  if (!_audio) {
+    try { _audio = new AudioContext({latencyHint:'interactive'}); } catch { return; }
+    mixer = createMixer(_audio);
+  }
+  if (_audio.state === 'suspended') _audio.resume().catch(() => {});
 }
 
 const $ = id => document.getElementById(id);
@@ -516,144 +520,154 @@ const effectSeed = Number(launchParam('seed') ?? Date.now());
 const visualRandom = effectStream(effectSeed ^ 0x51ed270b);
 const audioRandom = effectStream(effectSeed ^ 0x243f6a88);
 
-let _master = null, _noise = null, _volume = 1;
-// Everything plays through one gain, so the settings can set the volume.
-function _out() {
-  if (!_master) { _master = _audio.createGain(); _master.connect(_audio.destination); }
-  _master.gain.value = _volume;
-  return _master;
-}
-function setVolume(v) { _volume = v; if (_master) _master.gain.value = v; }
-function sound(freq = 440, seconds = 0.1, type = 'square', slideTo = freq, volume = 0.15) {
-  if (_muted || _audio?.state !== 'running') return;
-  const t = _audio.currentTime, osc = _audio.createOscillator(), gain = _audio.createGain();
-  osc.type = type;
-  osc.frequency.setValueAtTime(freq, t);
-  osc.frequency.exponentialRampToValueAtTime(Math.max(1, slideTo), t + seconds);
-  gain.gain.setValueAtTime(volume, t);
-  gain.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
-  osc.connect(gain).connect(_out());
-  osc.start(t);
-  osc.stop(t + seconds);
-}
-// Noise for knocks, thuds, explosions and mechanical clicks: lower `tone` sounds duller.
-function noise(seconds = 0.15, volume = 0.2, tone = 2000) {
-  if (_muted || _audio?.state !== 'running') return;
-  // One long buffer of noise, made once and played from a random point, rather than a new one per sound.
-  const t = _audio.currentTime, length = Math.min(seconds, 1.9);
-  const source = _audio.createBufferSource(), filter = _audio.createBiquadFilter(), gain = _audio.createGain();
-  source.buffer = _noiseBuf();
-  filter.type = 'lowpass';
-  filter.frequency.value = tone;
-  gain.gain.setValueAtTime(volume, t);
-  gain.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
-  source.connect(filter).connect(gain).connect(_out());
-  source.start(t, audioRandom() * (2 - length), length);
+// Afterglow. Build the stereo mixer only after the first user gesture.
+// The two delay taps share a filtered input. Their tails still obey the bus fader.
+let mixer;
+function createMixer(a) {
+  const gain = value => { const g = a.createGain(); g.gain.value = value; return g; };
+  const master = gain(_muted ? 0 : cfg.volume);
+  const compressor = a.createDynamicsCompressor();
+  compressor.threshold.value = -14;
+  compressor.knee.value = 10;
+  compressor.ratio.value = 6;
+  compressor.attack.value = .003;
+  compressor.release.value = .17;
+  compressor.connect(master).connect(a.destination);
+
+  function bus(level, delay) {
+    const output = gain(level), send = a.createBiquadFilter();
+    send.type = 'highpass';
+    send.frequency.value = 380;
+    output.connect(compressor);
+    for (const side of [-1, 1]) {
+      const tap = a.createDelay(), pan = a.createStereoPanner(), tone = a.createBiquadFilter();
+      pan.pan.value = side * .76;
+      tap.delayTime.value = delay * (side < 0 ? 1 : 1.5);
+      tone.frequency.value = 3700;
+      send.connect(tap).connect(tone).connect(gain(side < 0 ? .24 : .14)).connect(pan).connect(output);
+    }
+    return {output, send};
+  }
+  const fx = bus(1, .094), music = bus(0, .25);
+  const duck = gain(1);
+  music.output.disconnect();
+  music.output.connect(duck).connect(compressor);
+  const noise = a.createBuffer(1, a.sampleRate * 2, a.sampleRate);
+  const samples = noise.getChannelData(0);
+  for (let i = 0; i < samples.length; i++) samples[i] = audioRandom() * 2 - 1;
+  const waves = {};
+  for (const [name, harmonics] of Object.entries({
+    velvet: [0,1,.32,.18,.07,.04,.02],
+    glass: [0,1,.18,.04,0,.26,0,0,.068],
+    chrome: [0,1,.08,.44,.13,.22,0,.14,.01,.1],
+    reed: [0,1,.55,.33,.25,.16,.13,.09,.08,.06,.05,.04],
+  })) waves[name] = a.createPeriodicWave(new Float32Array(harmonics.length), Float32Array.from(harmonics));
+  return {master, music, fx, duck, noise, waves, musicLevel: 0};
 }
 
-// ---- futuristic sound effects ---------------------------------------------------------
-// Every effect is built from two voices. zap is an oscillator that glides in pitch, optionally
-// FM-modulated (metallic, laser-like), detuned against a twin (wide, synthetic), warbled by an LFO
-// (buzzing, alarms) and swept through a resonant filter. hiss is noise through a resonant band
-// sweep: whooshes, energy, static. A short digital echo gives the bigger ones space.
-let _fx = null;
-function _fxBus() {
-  if (!_fx) {
-    const a = _audio, d = a.createDelay(0.5), fb = a.createGain(), hp = a.createBiquadFilter(), lp = a.createBiquadFilter(), ret = a.createGain();
-    _fx = a.createGain();
-    d.delayTime.value = 0.095; fb.gain.value = 0.34; ret.gain.value = 0.55;
-    hp.type = 'highpass'; hp.frequency.value = 450; lp.type = 'lowpass'; lp.frequency.value = 5200;
-    _fx.connect(hp).connect(d); d.connect(lp).connect(fb).connect(d); lp.connect(ret).connect(_out());
+function setVolume() {
+  if (!mixer) return;
+  mixer.master.gain.setTargetAtTime(_muted ? 0 : cfg.volume, _audio.currentTime, .009);
+}
+function duckMusic(depth = .45, release = .32) {
+  if (!mixer || _muted) return;
+  const g = mixer.duck.gain, now = _audio.currentTime;
+  g.cancelScheduledValues(now);
+  g.setTargetAtTime(depth, now, .009);
+  g.setTargetAtTime(1, now + .07, release / 3);
+}
+
+// A voice is either a wavetable or a slice of the shared noise buffer.
+// Schedule the envelope on the audio clock so a slow video frame can't stretch a note.
+function voice(shape, f, to, duration, volume, {at = 0, pan = 0, attack = .003, hold = 0, echo = false, music = false, q = 1} = {}) {
+  if (!mixer || _muted || !cfg.volume || !volume || _audio.state === 'closed') return;
+  const a = _audio, t = a.currentTime + at, end = t + duration;
+  const bus = music ? mixer.music : mixer.fx;
+  const g = a.createGain(), noisy = shape === 'noise';
+  let src, pitch;
+  if (noisy) {
+    src = a.createBufferSource();
+    src.buffer = mixer.noise;
+    const band = a.createBiquadFilter();
+    band.type = 'bandpass';
+    band.Q.value = q;
+    pitch = band.frequency;
+    src.connect(band).connect(g);
+  } else {
+    src = a.createOscillator();
+    if (mixer.waves[shape]) src.setPeriodicWave(mixer.waves[shape]);
+    else src.type = shape;
+    pitch = src.frequency;
+    src.connect(g);
   }
-  return _fx;
+  pitch.setValueAtTime(f, t);
+  if (f !== to) pitch.exponentialRampToValueAtTime(to, end);
+  const peak = Math.min(t + attack, t + duration * .5);
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(volume, peak);
+  if (hold) g.gain.setValueAtTime(volume, Math.min(peak + hold, end - .005));
+  g.gain.exponentialRampToValueAtTime(.00005, end);
+  g.gain.linearRampToValueAtTime(0, end + .006);
+  if (pan) {
+    const p = a.createStereoPanner();
+    p.pan.value = pan;
+    g.connect(p).connect(bus.output);
+  } else g.connect(bus.output);
+  if (echo) g.connect(bus.send);
+  if (noisy) src.start(t, audioRandom() * Math.max(0, 2 - duration - .01));
+  else src.start(t);
+  src.stop(end + .008);
 }
-function _noiseBuf() {
-  if (!_noise) {
-    _noise = _audio.createBuffer(1, _audio.sampleRate * 2, _audio.sampleRate);
-    const data = _noise.getChannelData(0);
-    for (let i = 0; i < data.length; i++) data[i] = audioRandom() * 2 - 1;
+
+const hz = semis => 73.4162 * 2 ** (semis / 12);  // D2
+const air = (f, to, dur, vol, opts) => voice('noise', f, to, dur, vol, opts);
+function motif(notes, gap = .065, vol = .045, dur = .45) {
+  notes.forEach((note, i) => {
+    const f = hz(note);
+    voice('glass', f, f * .998, dur, vol, {at: i * gap, echo:true, pan: i%2 ? .24 : -.24});
+  });
+}
+function impact(power = 1, at = 0) {
+  voice('sine', 142, 38, .34, .2 * power, {at});
+  voice('chrome', 290, 54, .15, .055 * power, {at});
+  air(1800, 170, .24, .14 * power, {at});
+}
+function rise(low, high, dur, vol = .045) {
+  voice('reed', low, high, dur, vol, {attack:dur*.45, hold:dur*.38, echo:true});
+}
+function shatter(power) {
+  air(6100, 1200, .18, .1 * power, {echo:true});
+  for (let i=0; i<3; i++) {
+    const f = hz(30 + Math.floor(audioRandom()*14));
+    voice('glass', f, f*.65, .17, .03 * power, {at:i*.022, pan:audioRandom()-.5});
   }
-  return _noise;
 }
-const _live = () => !_muted && _audio?.state === 'running';
-function _voiceOut(g, t, vol, atk, end, wet) {
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(vol, t + atk);
-  g.gain.exponentialRampToValueAtTime(0.0001, end);
-  g.connect(_out());
-  if (wet) { const w = _audio.createGain(); w.gain.value = wet; g.connect(w).connect(_fxBus()); }
-}
-function _sweep(param, from, to, t, end) { param.setValueAtTime(from, t); param.exponentialRampToValueAtTime(Math.max(1, to), end); }
-function zap(o) {
-  if (!_live()) return;
-  const a = _audio, t = a.currentTime + (o.at ?? 0), dur = o.dur ?? 0.12, end = t + dur, f = o.f ?? 440, to = Math.max(1, o.to ?? f);
-  const g = a.createGain(), nodes = [];
-  _voiceOut(g, t, o.vol ?? 0.04, Math.min(o.atk ?? 0.003, dur * 0.5), end, o.wet);
-  let into = g;
-  if (o.q) {
-    const flt = a.createBiquadFilter();
-    flt.type = o.ftype ?? 'lowpass'; flt.Q.value = o.q;
-    _sweep(flt.frequency, o.ff ?? f * 4, o.fto ?? to * 4, t, end);
-    flt.connect(g); into = flt;
-  }
-  for (const det of o.det ? [-o.det, o.det] : [0]) {
-    const osc = a.createOscillator();
-    osc.type = o.type ?? 'square';
-    osc.detune.value = det;
-    _sweep(osc.frequency, f, to, t, end);
-    osc.connect(into); nodes.push(osc);
-    if (o.fm) {
-      const m = a.createOscillator(), mg = a.createGain(), k = o.fmd ?? 1;
-      _sweep(m.frequency, f * o.fm, to * o.fm, t, end);
-      _sweep(mg.gain, f * k, to * k, t, end);
-      m.connect(mg).connect(osc.frequency); nodes.push(m);
-    }
-    if (o.lfo) {
-      const l = a.createOscillator(), lg = a.createGain();
-      l.frequency.value = o.lfo; lg.gain.value = f * (o.lfod ?? 0.05);
-      l.connect(lg).connect(osc.frequency); nodes.push(l);
-    }
-  }
-  for (const n of nodes) { n.start(t); n.stop(end + 0.02); }
-}
-function hiss(o) {
-  if (!_live()) return;
-  const a = _audio, t = a.currentTime + (o.at ?? 0), dur = Math.min(o.dur ?? 0.15, 1.9), end = t + dur;
-  const src = a.createBufferSource(), flt = a.createBiquadFilter(), g = a.createGain();
-  src.buffer = _noiseBuf();
-  flt.type = o.ftype ?? 'bandpass'; flt.Q.value = o.q ?? 1.2;
-  _sweep(flt.frequency, o.ff ?? 3000, o.fto ?? o.ff ?? 3000, t, end);
-  _voiceOut(g, t, o.vol ?? 0.1, Math.min(o.atk ?? 0.003, dur * 0.5), end, o.wet);
-  src.connect(flt).connect(g);
-  src.start(t, audioRandom() * (2 - dur), dur);
-}
-// FM bells, struck one after another: the chimes of the interface and of rewards.
-function chime(notes, gap, vol, wet = 0.4) {
-  for (let i = 0; i < notes.length; i++) zap({ f: notes[i], to: notes[i] * 0.995, dur: 0.32, type: 'sine', fm: 3.5, fmd: 0.9, vol, wet, at: i * gap, atk: 0.002 });
-}
-// A laser wall's hum: one held voice whose loudness and brightness follow how near the wall is.
-let _hum = null;
+
+// A continuous, beating fifth follows the moving wall without restarting on each frame.
+let wallTone;
 function wallHum(level) {
-  if (!_audio || _audio.state !== 'running') return;
-  if (_muted || state !== 'playing') level = 0;
-  if (!_hum) {
-    if (level <= 0) return;
-    const a = _audio, g = a.createGain(), flt = a.createBiquadFilter(), o1 = a.createOscillator(), o2 = a.createOscillator(), l = a.createOscillator(), lg = a.createGain();
-    g.gain.value = 0; flt.type = 'lowpass'; flt.Q.value = 6; flt.frequency.value = 400;
-    o1.type = o2.type = 'sawtooth'; o1.frequency.value = 55; o2.frequency.value = 55.6;
-    l.frequency.value = 9; lg.gain.value = 0.35;
-    o1.connect(flt); o2.connect(flt); flt.connect(g).connect(_out());
-    l.connect(lg).connect(g.gain);
-    for (const o of [o1, o2, l]) o.start();
-    _hum = { g, flt, lg, level: 0 };
+  if (!mixer) return;
+  if (_muted || state !== 'playing' || phase === 'upgrade') level = 0;
+  if (!wallTone) {
+    if (!level) return;
+    const g = _audio.createGain(), filter = _audio.createBiquadFilter();
+    g.gain.value = 0;
+    filter.connect(g).connect(mixer.fx.output);
+    for (const freq of [73.42, 76.42, 110]) {
+      const o = _audio.createOscillator();
+      o.setPeriodicWave(mixer.waves.reed);
+      o.frequency.value = freq;
+      o.connect(filter);
+      o.start();
+    }
+    wallTone = {g, filter, level:0};
   }
-  if (Math.abs(level - _hum.level) < 0.01) return;
-  _hum.level = level;
-  const t = _audio.currentTime;
-  _hum.g.gain.setTargetAtTime(level * 0.07, t, 0.06);
-  _hum.lg.gain.setTargetAtTime(level * 0.03, t, 0.06);
-  _hum.flt.frequency.setTargetAtTime(300 + level * 2600, t, 0.06);
+  if (level === wallTone.level || (level && Math.abs(level-wallTone.level)<.01)) return;
+  wallTone.level = level;
+  wallTone.g.gain.setTargetAtTime(.042 * level, _audio.currentTime, .04);
+  wallTone.filter.frequency.setTargetAtTime(180 + level * 1900, _audio.currentTime, .04);
 }
+
 // Effects that can fire many times a frame (pellets, storm hits) play at most once per interval.
 const _sfxAt = {};
 function due(key, seconds) {
@@ -663,180 +677,149 @@ function due(key, seconds) {
   return true;
 }
 const SFX = {
-  // The interface
-  tick: (hi = 0) => zap({ f: 1500 + hi * 250, to: 1800 + hi * 250, dur: 0.045, type: 'sine', fm: 3, fmd: 0.35, vol: 0.035 }),
-  confirm: () => {
-    zap({ f: 440, to: 880, dur: 0.1, type: 'square', det: 8, q: 4, ff: 700, fto: 5000, vol: 0.04, wet: 0.3 });
-    zap({ f: 880, to: 1760, dur: 0.18, type: 'sine', fm: 2, fmd: 0.6, vol: 0.045, wet: 0.45, at: 0.08 });
-  },
-  upgradeOpen: () => { chime([880, 1320, 1760], 0.07, 0.03); hiss({ ff: 3000, fto: 9000, q: 8, dur: 0.4, vol: 0.03, wet: 0.4 }); },
-  sectorStart: () => { chime([660, 880, 1320], 0.09, 0.035); zap({ f: 110, to: 220, dur: 0.4, type: 'sawtooth', det: 12, q: 6, ff: 200, fto: 2500, vol: 0.04 }); },
-  waveStart: () => zap({ f: 220, to: 440, dur: 0.3, type: 'sawtooth', det: 10, q: 6, ff: 400, fto: 4000, vol: 0.035, wet: 0.3 }),
-  sectorClear: () => {
-    chime([523, 659, 784, 1047, 1568], 0.09, 0.045);
-    hiss({ ff: 2000, fto: 10000, q: 6, dur: 0.7, vol: 0.05, wet: 0.5 });
-    zap({ f: 130, to: 520, dur: 0.6, type: 'sawtooth', det: 14, q: 8, ff: 300, fto: 6000, vol: 0.035, wet: 0.3 });
-  },
+  // The D-A-E signature returns at deployment, sector changes and rewards.
+  tick: hi => motif([hi ? 31 : 26], 0, .026, .12),
+  confirm: () => { motif([24,31,38], .055, .06); impact(.46); },
+  upgradeOpen: () => motif([19,26,31,34], .084),
+  sectorStart: () => { rise(73,294,.55); motif([12,19,26,36],.105); },
+  waveStart: () => { voice('velvet',147,294,.37,.075,{echo:true}); motif([26,31]); },
+  sectorClear: () => { duckMusic(.25,.75); motif([12,19,26,29,36,38],.104,.074,.91); air(600,7800,.8,.085,{attack:.24}); },
   bossIncoming: () => {
-    zap({ f: 55, to: 45, dur: 1.8, type: 'sawtooth', det: 14, q: 8, ff: 150, fto: 1400, lfo: 5, lfod: 0.04, vol: 0.12, atk: 0.3 });
-    for (let i = 0; i < 3; i++) zap({ f: 620, to: 440, dur: 0.24, type: 'square', q: 3, ff: 3000, fto: 900, lfo: 14, lfod: 0.04, vol: 0.04, at: i * 0.32, wet: 0.3 });
+    duckMusic(.22,.8);
+    rise(37,73,1.75,.083);
+    for(let i=0;i<3;i++) {
+      const t = i*.39;
+      voice('chrome',220,147,.47,.084,{at:t,echo:true,hold:.08});
+      impact(.8,t);
+    }
   },
-  // The player
-  step: k => { zap({ f: k ? 105 : 92, to: 60, dur: 0.06, type: 'triangle', vol: 0.03 }); hiss({ ff: 3500, fto: 1800, q: 5, dur: 0.035, vol: 0.012 }); },
-  dash: () => { hiss({ ff: 500, fto: 6000, q: 5, dur: 0.24, vol: 0.14, wet: 0.2 }); zap({ f: 200, to: 1300, dur: 0.18, type: 'sine', fm: 0.5, fmd: 2, vol: 0.04 }); },
-  dashReady: () => zap({ f: 1900, to: 2500, dur: 0.05, type: 'sine', fm: 3, fmd: 0.3, vol: 0.015 }),
-  jump: air => { zap({ f: air ? 420 : 260, to: air ? 1500 : 950, dur: 0.15, type: 'sine', fm: 2, fmd: 0.8, vol: 0.045 }); hiss({ ff: 1500, fto: 4500, q: 3, dur: 0.12, vol: air ? 0.08 : 0.04 }); },
-  land: k => { hiss({ ff: 900, fto: 180, q: 1, dur: 0.13, vol: 0.05 + k * 0.12 }); zap({ f: 170, to: 55, dur: 0.09, type: 'square', q: 3, ff: 900, fto: 200, vol: 0.012 + k * 0.03 }); },
-  stomp: () => {
-    zap({ f: 320, to: 40, dur: 0.35, type: 'sawtooth', det: 20, q: 6, ff: 3000, fto: 100, vol: 0.09 });
-    zap({ f: 90, to: 30, dur: 0.4, type: 'sine', vol: 0.14 });
-    hiss({ ff: 2500, fto: 150, q: 1.5, dur: 0.3, vol: 0.16 });
+  pause: () => motif([31,24],.05,.024,.22),
+  resume: () => motif([24,31],.05,.024,.22),
+
+  // Footfalls alternate gently across the stereo field.
+  step: k => {
+    const pan = k ? .19 : -.19;
+    voice('velvet',k ? 96 : 108,58,.105,.04,{pan});
+    air(2600,960,.077,.028,{pan});
   },
-  denied: () => zap({ f: 160, to: 150, dur: 0.13, type: 'square', lfo: 35, lfod: 0.3, q: 3, ff: 1200, fto: 600, vol: 0.035 }),
-  dryClick: () => { zap({ f: 2600, to: 1900, dur: 0.025, type: 'square', vol: 0.025 }); zap({ f: 140, to: 130, dur: 0.08, type: 'square', lfo: 35, lfod: 0.3, q: 3, ff: 900, fto: 500, vol: 0.02, at: 0.02 }); },
-  lowAmmo: () => zap({ f: 2700, to: 2700, dur: 0.03, type: 'sine', vol: 0.014 }),
-  // Guns
+  dash: () => {
+    air(360,6700,.25,.23,{pan:-.62,attack:.032});
+    air(4900,440,.32,.18,{pan:.62,at:.067,echo:true});
+    voice('velvet',294,74,.24,.09);
+  },
+  dashReady: () => motif([31,38],.035,.014,.13),
+  jump: airborne => {
+    const root = airborne ? 294 : 196;
+    voice('velvet',root,root*2,.22,.061,{echo:airborne});
+    air(480,3200,.19,.082);
+  },
+  land: k => { impact(.2+.55*k); air(3200,420,.09,.058); },
+  stomp: () => { impact(1.25); shatter(.7); },
+  denied: () => voice('chrome',138,92,.21,.049),
+  dryClick: () => { air(2600,880,.05,.09); voice('triangle',460,185,.09,.047); },
+  lowAmmo: () => motif([33],0,.022,.09),
+
+  // Short, distinct synthetic transients leave space between rapid repeats.
   rifle: over => {
-    zap({ f: 1300, to: 220, dur: 0.085, type: 'square', fm: 1.5, fmd: 0.7, q: 3, ff: 6000, fto: 800, vol: 0.038 });
-    hiss({ ff: 6500, fto: 3000, q: 2, dur: 0.03, vol: 0.03 });
-    if (over) zap({ f: 2600, to: 700, dur: 0.1, type: 'sine', fm: 2.5, fmd: 0.5, vol: 0.022 });
+    voice('chrome',620+audioRandom()*40,95,.137,.091);
+    voice('sine',190,56,.127,.115);
+    air(5200,1050,.063,.089);
+    if (over) voice('glass',1320,392,.19,.039,{echo:true});
   },
   scatter: () => {
-    hiss({ ff: 3200, fto: 280, q: 1.5, dur: 0.26, vol: 0.2 });
-    zap({ f: 520, to: 50, dur: 0.2, type: 'sawtooth', det: 25, q: 4, ff: 4000, fto: 200, vol: 0.07 });
-    zap({ f: 1900, to: 300, dur: 0.12, type: 'sine', fm: 0.5, fmd: 1.5, vol: 0.03 });
+    impact(1.08);
+    for (const pan of [-.55,.55]) air(4600,340,.33,.21,{pan,echo:true});
+    voice('reed',330,74,.21,.081);
   },
   rail: () => {
-    zap({ f: 140, to: 2600, dur: 0.05, type: 'sine', vol: 0.035 });
-    zap({ f: 3200, to: 70, dur: 0.5, type: 'sawtooth', det: 10, fm: 0.5, fmd: 2, q: 6, ff: 9000, fto: 200, vol: 0.065, wet: 0.45, at: 0.03 });
-    hiss({ ff: 9000, fto: 800, q: 3, dur: 0.4, vol: 0.12, wet: 0.3, at: 0.03 });
+    duckMusic(.55,.23);
+    voice('glass',1760,110,.47,.099,{echo:true});
+    voice('sine',660,41,.44,.15,{at:.017});
+    air(8400,530,.36,.17,{echo:true});
   },
-  storm: () => { zap({ f: 1700, to: 520, dur: 0.04, type: 'square', fm: 2.01, fmd: 0.4, vol: 0.026 }); hiss({ ff: 7000, fto: 4000, q: 2, dur: 0.02, vol: 0.02 }); },
-  wallHit: () => zap({ f: 3200, to: 1500, dur: 0.035, type: 'sine', fm: 1.41, fmd: 1, vol: 0.012 }),
-  // Reloading
-  reloadStart: () => { hiss({ ff: 3200, fto: 600, q: 4, dur: 0.1, vol: 0.09 }); zap({ f: 900, to: 200, dur: 0.18, type: 'sine', fm: 1.5, fmd: 0.6, vol: 0.035 }); },
-  shell: () => { hiss({ ff: 4200, fto: 2000, q: 6, dur: 0.045, vol: 0.07 }); zap({ f: 480, to: 950, dur: 0.07, type: 'sine', fm: 2, fmd: 0.5, vol: 0.035 }); },
-  lockIn: () => {
-    hiss({ ff: 3600, fto: 1800, q: 5, dur: 0.05, vol: 0.1 });
-    hiss({ ff: 5000, fto: 2500, q: 5, dur: 0.04, vol: 0.08, at: 0.08 });
-    zap({ f: 400, to: 1500, dur: 0.13, type: 'sine', fm: 2, fmd: 0.5, vol: 0.035, at: 0.06 });
+  storm: () => {
+    if (!due('storm',.028)) return;
+    voice('velvet',480+audioRandom()*75,132,.093,.091,{pan:audioRandom()*.42-.21});
+    air(3900,1600,.049,.08);
   },
-  jam: () => { hiss({ ff: 1300, fto: 900, q: 10, dur: 0.18, vol: 0.12 }); zap({ f: 110, to: 90, dur: 0.3, type: 'sawtooth', lfo: 40, lfod: 0.4, q: 4, ff: 900, fto: 300, vol: 0.06 }); },
-  perfect: () => {
-    zap({ f: 880, to: 3520, dur: 0.25, type: 'sine', fm: 3, fmd: 1, vol: 0.05, wet: 0.5 });
-    chime([1760, 2640], 0.07, 0.03);
-  },
-  weaponSpent: () => zap({ f: 900, to: 60, dur: 0.55, type: 'sawtooth', det: 15, q: 5, ff: 4000, fto: 100, lfo: 12, lfod: 0.06, vol: 0.05, wet: 0.3 }),
-  outOfAmmo: () => { for (let i = 0; i < 2; i++) zap({ f: 880, to: 440, dur: 0.2, type: 'square', q: 3, ff: 3000, fto: 800, lfo: 16, lfod: 0.05, vol: 0.05, at: i * 0.26 }); },
-  restore: () => {
-    zap({ f: 110, to: 880, dur: 0.4, type: 'sawtooth', det: 12, q: 8, ff: 300, fto: 6000, vol: 0.05, wet: 0.4 });
-    chime([1047, 1568, 2093], 0.08, 0.04);
-  },
-  powerFail: () => {
-    zap({ f: 400, to: 40, dur: 0.9, type: 'sawtooth', det: 20, lfo: 8, lfod: 0.1, q: 6, ff: 3000, fto: 80, vol: 0.08, wet: 0.3 });
-    hiss({ ff: 1500, fto: 200, q: 1, dur: 0.5, vol: 0.12 });
-  },
-  // Hitting things
+  wallHit: () => air(4500,1850,.075,.044,{pan:audioRandom()-.5}),
+  reloadStart: () => { air(2700,440,.16,.12); voice('chrome',330,110,.13,.036); },
+  shell: () => { air(5100,1200,.058,.097); motif([24],0,.029,.13); },
+  lockIn: () => { impact(.32); motif([19,26],.047,.033,.15); },
+  jam: () => { voice('reed',156,82,.34,.071); air(3200,380,.24,.1); },
+  perfect: () => { motif([26,33,38],.043,.056); voice('sine',147,294,.26,.052); },
+  weaponSpent: () => voice('velvet',587,73,.54,.068,{echo:true}),
+  outOfAmmo: () => motif([24,18,24,18],.11,.056,.19),
+  restore: () => { rise(110,440,.34); motif([24,27,31,36]); },
+  powerFail: () => { voice('reed',294,36,.92,.08,{echo:true}); air(4800,200,.57,.093); },
+
   hit: crit => {
-    zap({ f: crit ? 2200 : 1500, to: crit ? 2700 : 1100, dur: 0.04, type: 'triangle', fm: 2.5, fmd: 0.5, vol: 0.03 });
-    if (crit) zap({ f: 3500, to: 3480, dur: 0.18, type: 'sine', fm: 3.5, fmd: 0.5, vol: 0.025, wet: 0.3 });
+    voice('triangle',crit ? 1175 : 740,crit ? 880 : 390,.074,.07);
+    if (crit) motif([38],0,.033,.22);
   },
-  shieldHit: () => zap({ f: 2400, to: 1900, dur: 0.09, type: 'sine', fm: 3.7, fmd: 0.8, vol: 0.035 }),
-  shieldBreak: () => {
-    hiss({ ff: 8000, fto: 600, q: 4, dur: 0.45, vol: 0.16, wet: 0.3 });
-    zap({ f: 1600, to: 90, dur: 0.4, type: 'sawtooth', lfo: 30, lfod: 0.15, q: 6, ff: 5000, fto: 200, vol: 0.05 });
-    chime([2600, 1900, 1300], 0.05, 0.025);
-  },
-  streak: () => {
-    zap({ f: 330, to: 1320, dur: 0.3, type: 'sawtooth', det: 14, q: 6, ff: 600, fto: 7000, vol: 0.045, wet: 0.4 });
-    chime([1320, 1760, 2640], 0.07, 0.035);
-  },
+  shieldHit: () => voice('glass',830,698,.21,.038,{echo:true}),
+  shieldBreak: () => { shatter(1.4); voice('sine',1175,147,.38,.071); },
+  streak: () => motif([24,31,36,41],.04,.043),
   kill: big => {
-    hiss({ ff: big ? 2500 : 5000, fto: big ? 150 : 400, q: 3, dur: big ? 0.7 : 0.3, vol: big ? 0.25 : 0.15 });
-    zap({ f: big ? 600 : 1200, to: big ? 35 : 80, dur: big ? 0.6 : 0.25, type: 'square', fm: 0.5, fmd: 3, q: 5, ff: 5000, fto: 200, vol: 0.055, wet: big ? 0.3 : 0.12 });
-    if (big) zap({ f: 90, to: 30, dur: 0.6, type: 'sine', vol: 0.12 });
+    impact(big ? 1 : .46);
+    if (due('shards',.085)) shatter(big ? 1 : .45);
+    motif([19 + [0,3,5,7,10,12][Math.min(5,combo)]],0,.046,.29);
   },
-  boom: () => {
-    hiss({ ff: 1600, fto: 100, q: 1.5, dur: 0.6, vol: 0.22 });
-    zap({ f: 200, to: 30, dur: 0.6, type: 'sawtooth', det: 20, q: 4, ff: 1500, fto: 80, vol: 0.07, wet: 0.3 });
-  },
+  boom: () => { impact(1.24); air(850,70,.77,.23,{echo:true}); },
   hurt: () => {
-    zap({ f: 420, to: 70, dur: 0.22, type: 'sawtooth', lfo: 45, lfod: 0.25, q: 4, ff: 3000, fto: 300, vol: 0.07 });
-    hiss({ ff: 1200, fto: 200, q: 1, dur: 0.22, vol: 0.2 });
+    duckMusic(.34);
+    voice('reed',167,53,.28,.114);
+    air(970,120,.31,.22);
+    voice('sine',740,659,.14,.044,{at:.032});
   },
   die: () => {
-    zap({ f: 660, to: 25, dur: 1.6, type: 'sawtooth', det: 25, lfo: 7, lfod: 0.08, q: 8, ff: 5000, fto: 60, vol: 0.1, wet: 0.5 });
-    zap({ f: 2000, to: 40, dur: 1.1, type: 'sine', fm: 0.5, fmd: 1, vol: 0.04 });
-    hiss({ ff: 4000, fto: 100, q: 1, dur: 1.3, vol: 0.3 });
+    impact(1.4);
+    air(5300,95,1.45,.16,{echo:true});
+    voice('reed',147,32,1.64,.096,{hold:.14});
+    motif([38,31,27,19,12],.19,.065,1.15);
   },
   nova: () => {
-    zap({ f: 70, to: 28, dur: 0.9, type: 'sine', vol: 0.18 });
-    zap({ f: 180, to: 2200, dur: 0.35, type: 'sawtooth', det: 15, fm: 0.5, fmd: 1.5, q: 8, ff: 400, fto: 9000, vol: 0.06, wet: 0.5 });
-    hiss({ ff: 300, fto: 8000, q: 3, dur: 0.5, vol: 0.2, wet: 0.4 });
-    zap({ f: 2200, to: 150, dur: 0.6, type: 'sine', fm: 3, fmd: 1, vol: 0.04, wet: 0.5, at: 0.3 });
+    duckMusic(.2,.72);
+    impact(1.45);
+    for (const pan of [-.8,.8]) voice('velvet',pan<0?293:295,1175,1,.08,{pan,echo:true,attack:.09});
+    air(8300,320,1.35,.23,{echo:true});
+    motif([12,19,26,31,38],.044,.055,.86);
   },
-  novaReady: () => { chime([1320, 1980, 2640], 0.06, 0.03); zap({ f: 600, to: 1200, dur: 0.2, type: 'sine', fm: 2, fmd: 0.5, vol: 0.03 }); },
-  // Pickups
-  heal: () => { chime([660, 990, 1320], 0.05, 0.035); zap({ f: 400, to: 1200, dur: 0.2, type: 'sine', fm: 2, fmd: 0.5, vol: 0.03 }); },
-  ammoDrop: () => { hiss({ ff: 6000, fto: 600, q: 5, dur: 0.5, vol: 0.06, wet: 0.3 }); chime([1400, 1050], 0.1, 0.03); },
-  ammoPickup: () => {
-    hiss({ ff: 4000, fto: 2000, q: 5, dur: 0.05, vol: 0.09 });
-    zap({ f: 600, to: 1500, dur: 0.12, type: 'square', q: 5, ff: 2000, fto: 7000, vol: 0.032 });
-    chime([1760], 0, 0.025);
-  },
-  weaponDrop: () => zap({ f: 400, to: 1600, dur: 0.32, type: 'sine', fm: 2, fmd: 1, lfo: 12, lfod: 0.03, vol: 0.035, wet: 0.4 }),
-  equip: () => {
-    zap({ f: 110, to: 880, dur: 0.3, type: 'sawtooth', det: 12, q: 8, ff: 300, fto: 6000, vol: 0.05, wet: 0.3 });
-    chime([880, 1320, 1760], 0.06, 0.04);
-  },
-  // Warnings
-  jumpWarn: () => { for (let i = 0; i < 2; i++) zap({ f: 1200, to: 1600, dur: 0.07, type: 'square', q: 4, ff: 3000, fto: 5000, vol: 0.028, at: i * 0.1 }); },
-  jumpNow: () => zap({ f: 2000, to: 2700, dur: 0.1, type: 'square', fm: 2, fmd: 0.3, vol: 0.04 }),
-  whiz: () => { zap({ f: 1500, to: 480, dur: 0.18, type: 'sine', lfo: 30, lfod: 0.03, vol: 0.028 }); hiss({ ff: 5200, fto: 1400, q: 6, dur: 0.15, vol: 0.05 }); },
-  // Enemies
-  spawnMark: big => zap({ f: big ? 60 : 300, to: big ? 240 : 1200, dur: big ? 2 : 0.5, type: 'sine', fm: 1.5, fmd: 0.5, lfo: big ? 6 : 18, lfod: 0.04, vol: big ? 0.05 : 0.025, wet: 0.4 }),
-  spawnIn: () => { hiss({ ff: 6000, fto: 1200, q: 5, dur: 0.14, vol: 0.06 }); zap({ f: 1800, to: 300, dur: 0.12, type: 'sine', fm: 2.7, fmd: 0.8, vol: 0.03 }); },
-  crash: () => { hiss({ ff: 900, fto: 150, q: 1, dur: 0.25, vol: 0.15 }); zap({ f: 130, to: 40, dur: 0.2, type: 'square', fm: 0.5, fmd: 2, vol: 0.04 }); },
-  enemyShot: (pitch = 1) => zap({ f: 900 * pitch, to: 260 * pitch, dur: 0.11, type: 'square', fm: 1.5, fmd: 0.6, q: 3, ff: 4000, fto: 600, vol: 0.033 }),
-  sniperAim: dur => zap({ f: 600, to: 1800, dur, type: 'sine', lfo: 24, lfod: 0.02, vol: 0.022 }),
-  sniperLock: () => { for (let i = 0; i < 2; i++) zap({ f: 2000, to: 2000, dur: 0.05, type: 'sine', fm: 2, fmd: 0.3, vol: 0.035, at: i * 0.07 }); },
-  sniperFire: () => {
-    zap({ f: 4000, to: 200, dur: 0.25, type: 'sawtooth', det: 8, q: 6, ff: 10000, fto: 400, vol: 0.06, wet: 0.4 });
-    hiss({ ff: 9000, fto: 2000, q: 3, dur: 0.15, vol: 0.1 });
-  },
-  chargerWind: () => zap({ f: 120, to: 900, dur: 0.75, type: 'sawtooth', det: 12, q: 8, ff: 300, fto: 4000, lfo: 14, lfod: 0.04, vol: 0.035 }),
-  chargerDash: () => { hiss({ ff: 800, fto: 5000, q: 4, dur: 0.3, vol: 0.12 }); zap({ f: 900, to: 300, dur: 0.3, type: 'sawtooth', q: 4, ff: 4000, fto: 900, vol: 0.025 }); },
-  bruteRing: () => { zap({ f: 300, to: 80, dur: 0.35, type: 'square', fm: 0.5, fmd: 2, lfo: 20, lfod: 0.1, vol: 0.05 }); hiss({ ff: 1500, fto: 300, dur: 0.3, vol: 0.12 }); },
-  biteHiss: () => {
-    hiss({ ff: 5000, fto: 7500, q: 8, dur: 0.3, vol: 0.08 });
-    zap({ f: 2200, to: 1600, dur: 0.3, type: 'sawtooth', lfo: 55, lfod: 0.15, q: 6, ff: 6000, fto: 4000, vol: 0.02 });
-  },
-  biteSnap: () => { zap({ f: 1400, to: 200, dur: 0.08, type: 'square', fm: 0.5, fmd: 2, vol: 0.06 }); hiss({ ff: 4000, fto: 1000, q: 3, dur: 0.06, vol: 0.12 }); },
-  rush: boss => {
-    hiss({ ff: 1000, fto: 7000, q: 6, dur: 0.25, vol: 0.1 });
-    zap({ f: boss ? 150 : 250, to: boss ? 1200 : 1800, dur: 0.22, type: 'sine', fm: 1.5, fmd: 1, vol: 0.04, wet: 0.3 });
-  },
-  thumpCharge: (boss, T) => {
-    zap({ f: boss ? 80 : 130, to: boss ? 520 : 700, dur: T, type: 'sawtooth', det: 15, q: 10, ff: 200, fto: 5000, lfo: 12, lfod: 0.05, vol: 0.05 });
-    hiss({ ff: 400, fto: 3000, q: 6, dur: T, vol: 0.05, atk: T * 0.8 });
-  },
-  quakeBlast: boss => {
-    hiss({ ff: 2500, fto: 120, q: 1.2, dur: boss ? 0.9 : 0.5, vol: boss ? 0.32 : 0.22 });
-    zap({ f: boss ? 60 : 85, to: 25, dur: boss ? 0.85 : 0.45, type: 'sine', vol: boss ? 0.16 : 0.12 });
-    zap({ f: 900, to: 60, dur: 0.4, type: 'sawtooth', fm: 0.5, fmd: 3, q: 4, ff: 6000, fto: 200, vol: 0.05, wet: 0.4 });
-  },
-  exposed: () => zap({ f: 800, to: 180, dur: 0.6, type: 'sine', fm: 1.5, fmd: 0.5, lfo: 10, lfod: 0.05, vol: 0.045, wet: 0.4 }),
-  quakeRoll: () => { hiss({ ff: 800, fto: 150, q: 1, dur: 0.3, vol: 0.12 }); zap({ f: 90, to: 40, dur: 0.3, type: 'sine', vol: 0.06 }); },
-  bossTele: () => zap({ f: 100, to: 500, dur: 0.6, type: 'sawtooth', det: 10, q: 8, ff: 200, fto: 3000, lfo: 9, lfod: 0.04, vol: 0.05, wet: 0.3 }),
-  spiral: () => zap({ f: 700, to: 400, dur: 0.06, type: 'sine', fm: 2, fmd: 0.5, vol: 0.02 }),
-  fan: () => zap({ f: 900, to: 180, dur: 0.16, type: 'square', det: 12, fm: 1.5, fmd: 0.5, q: 4, ff: 5000, fto: 500, vol: 0.045 }),
-  turretsInbound: () => { for (let i = 0; i < 4; i++) zap({ f: i % 2 ? 740 : 990, to: i % 2 ? 740 : 990, dur: 0.14, type: 'square', q: 3, ff: 3500, fto: 1500, vol: 0.035, at: i * 0.16 }); },
-  wallWarm: () => {
-    zap({ f: 70, to: 420, dur: 0.9, type: 'sawtooth', det: 14, q: 9, ff: 200, fto: 5000, lfo: 11, lfod: 0.04, vol: 0.06, wet: 0.35 });
-    hiss({ ff: 600, fto: 6000, q: 6, dur: 0.9, vol: 0.06, atk: 0.6 });
-  },
-  wallZap: () => { hiss({ ff: 7000, fto: 1500, q: 4, dur: 0.25, vol: 0.18 }); zap({ f: 2400, to: 120, dur: 0.3, type: 'sawtooth', lfo: 60, lfod: 0.2, vol: 0.06 }); },
-  turretLive: () => zap({ f: 200, to: 1600, dur: 0.3, type: 'sawtooth', q: 10, ff: 500, fto: 6000, vol: 0.03, wet: 0.3 }),
+  novaReady: () => motif([31,38,43],.095,.048,.63),
+  heal: () => motif([19,24,27,31],.061,.051,.58),
+  ammoDrop: () => motif([31,26],.09,.026),
+  ammoPickup: () => { air(4100,1600,.089,.072); motif([19,26],.045,.039,.21); },
+  weaponDrop: () => { rise(196,784,.36,.033); motif([26,36]); },
+  equip: () => { impact(.39); motif([19,24,31],.052,.049); },
+
+  // Urgent cues stay centered. The warning pair resolves one octave higher.
+  jumpWarn: () => { duckMusic(.42); motif([26,26],.107,.073,.16); },
+  jumpNow: () => { duckMusic(.26); voice('velvet',880,1318,.19,.103,{hold:.042}); },
+  whiz: () => { const pan = audioRandom()<.5 ? -.8 : .8; air(4500,650,.2,.136,{pan}); voice('sine',987,494,.17,.038,{pan}); },
+  spawnMark: big => rise(big?55:220,big?147:659,big?1.8:.45,big ? .07:.021),
+  spawnIn: () => { air(4200,710,.146,.075); voice('glass',659,294,.17,.028); },
+  crash: () => { impact(.87); air(2450,230,.3,.115); },
+  enemyShot: (pitch=1) => { if (due('pulse',.038)) voice('reed',330*pitch,880*pitch,.16,.036); },
+  sniperAim: dur => rise(392,1175,dur,.029),
+  sniperLock: () => { duckMusic(.53); motif([36,36],.083,.064,.12); },
+  sniperFire: () => { voice('glass',1568,98,.39,.066,{echo:true}); air(6800,750,.33,.15); },
+  chargerWind: () => rise(92,370,.71,.071),
+  chargerDash: () => { air(5100,340,.32,.19); voice('chrome',440,110,.34,.064); },
+  bruteRing: () => { impact(.69); voice('glass',220,73,.67,.085,{echo:true}); },
+  biteHiss: () => air(1300,6100,.43,.15,{attack:.15,hold:.14,q:3}),
+  biteSnap: () => { air(5100,590,.091,.2); voice('chrome',830,170,.105,.061); },
+  rush: boss => { rise(73,196,.39,boss ? .09:.053); air(490,3600,.44,.17); },
+  thumpCharge: (boss,T) => { rise(55,220,T,boss ? .1:.06); air(310,2400,T,.11,{attack:T*.6}); },
+  quakeBlast: boss => { impact(boss?1.6:1); impact(.66,.124); air(870,88,.72,.22); },
+  exposed: () => motif([31,27,24],.11,.041,.34),
+  quakeRoll: () => { voice('reed',98,37,.46,.062); air(520,80,.48,.132); },
+  bossTele: () => { duckMusic(.5); rise(73,392,.59,.08); },
+  spiral: () => voice('glass',770,390,.12,.031,{pan:Math.sin(time*6)*.65}),
+  fan: () => { voice('chrome',550,110,.25,.053); air(2400,660,.21,.11); },
+  turretsInbound: () => motif([31,25,31,25],.15,.051,.24),
+  wallWarm: () => { rise(73,440,.91,.067); air(290,4300,.88,.091,{attack:.41}); },
+  wallZap: () => { impact(.81); voice('chrome',1175,110,.31,.087,{echo:true}); },
+  turretLive: () => { rise(147,880,.28); motif([31,37],.07,.038); },
 };
 
 const { EffectComposer, RenderPass, UnrealBloomPass, OutputPass } = THREE;
@@ -991,7 +974,7 @@ let fpsAcc = 0, fpsFrames = 0, fpsVal = 0, setSel = 0;
 let ammo = 24, reloading = false, reloadT = 0, reloadDur = 1, reloadTried = false, overcharged = false, jamT = 0, gunTilt = 0, runTime = 0, perfects = 0;
 let purging = false;
 const _from = new THREE.Vector3();
-let musicT = 0, musicStep = 0, time = 0, played = false, booted = false;
+let time = 0, played = false, booted = false;
 let choices = [], sel = 0, upgradeT = 0, pendingChoice = -1;
 let _warnLvl = 0, hazardT = Infinity, bossAmmoT = 0, reserve = 0, modReserve = 0, rifleMag = 0, emerg = null, scavenging = false;
 let adsHeld = false, adsK = 0, kickDebt = 0, sinceShot = 1, shellT = 0;
@@ -2306,6 +2289,7 @@ function clearWorld() {
 }
 
 function startSector(n, layoutKey = null) {
+  nextBeat = musicStep = 0;
   sector = n;
   waves = n % 5 === 0 ? 2 : n <= 2 ? 2 : n <= 6 ? 3 : 4;
   wave = 0; queue = []; spawnClock = 0; waveGap = 0;
@@ -2473,7 +2457,6 @@ function update(dt) {
   if (state !== 'playing') return;
   updatePickups(dt);
   updateAmmo(dt);
-  updateMusic(dt);
 
   if (combo > 0 && (comboT -= dt) <= 0) combo = 0;
   if (phase === 'cleared' && phaseT > 2.6) openUpgrade();
@@ -3685,41 +3668,89 @@ function equip(kind) {
   SFX.equip();
 }
 
-// A driving pulse under the fight that grows as the run goes deeper: every sector is a little
-// faster and in another key, layers join (snare, a lead, sixteenths, a low drone), and every
-// Warden opens a new act with its own chords and bass line. A crowded arena adds fills; low
-// integrity adds a heartbeat; a Warden brings its own arpeggio.
-const ACTS = [
-  { chords: [55, 55, 65.41, 49],    bass: [0, 3, 6, 10, 13],                lead: [1, 1.5, 2, 1.5] },
-  { chords: [49, 58.27, 43.65, 55], bass: [0, 2, 3, 6, 8, 10, 11, 14],      lead: [1, 1.19, 1.5, 2] },
-  { chords: [41.2, 49, 55, 46.25],  bass: [0, 3, 4, 7, 8, 10, 12, 14, 15],  lead: [2, 1.5, 1.19, 1] },
-  { chords: [55, 41.2, 61.74, 46.25], bass: [0, 1, 4, 6, 8, 9, 12, 14],     lead: [1, 2, 1.5, 2.38] },
+// Afterglow: eight bars in D minor, with different turnarounds for each district.
+// Each row holds a bass offset and a four-note voicing in semitones above D2.
+const harmony = [
+  [0, 12, 19, 27, 38], [-5, 14, 21, 26, 34], [-4, 15, 22, 27, 36],
+  [-2, 17, 24, 29, 38], [3, 15, 22, 31, 36], [-7, 12, 17, 26, 33],
 ];
-function updateMusic(dt) {
-  const ms = (f, d, t, to, v) => sound(f, d, t, to, v * cfg.music), mn = (d, v, tone) => noise(d, v * cfg.music, tone);
-  const depth = sector, act = ACTS[Math.floor((sector - 1) / 5) % ACTS.length];
-  const beat = Math.max(0.088, 0.125 - 0.0028 * (sector - 1));
-  musicT += dt;
-  while (musicT >= beat) {
-    musicT -= beat;
-    const s = musicStep % 16, bar = Math.floor(musicStep / 16), fight = phase === 'fight';
-    const root = act.chords[bar % 4] * 2 * Math.pow(2, [0, 0, 2, -2, 3][sector % 5] / 12);
-    const busy = fight && (enemies.length >= 7 || bossRef);
-    musicStep++;
-    if (s % 4 === 0 || (busy && (s === 14 || s === 15))) ms(150, 0.14, 'sine', 42, fight ? 0.16 : 0.08);
-    if (s % 4 === 2) mn(0.03, fight ? 0.03 : 0.015, 9000);
-    if (!fight) continue;
-    if (depth >= 2 && s % 8 === 4) mn(0.09, 0.07, 1800);
-    if (depth >= 4 && s % 2 === 1) mn(0.02, 0.012, 11000);
-    if (act.bass.includes(s)) ms(root, beat * 0.9, 'sawtooth', root, 0.02);
-    if (depth >= 6 && s === 0) ms(root / 2, beat * 15, 'sawtooth', root / 2 * 1.01, 0.02);
-    if (depth >= 3 && !bossRef && s % 2 === 0 && ((s >> 1) % 4 !== 3 || depth >= 5)) {
-      const f = root * 4 * act.lead[(s >> 1) % 4] * (bar % 2 && depth >= 8 ? 2 : 1);
-      ms(f, beat * 0.8, 'triangle', f, 0.013);
-    }
-    if (busy && bar % 2 === 1 && s >= 12) { const f = 220 - (s - 12) * 30; ms(f, 0.12, 'sine', f * 0.5, 0.06); }
-    if (bossRef && s % 2 === 1) { const f = root * [4, 6, 8, 6][(s >> 1) % 4]; ms(f, 0.07, 'square', f, 0.012); }
-    if (hp < stats.maxHp * 0.3 && (s === 0 || s === 3)) ms(70, 0.15, 'sine', 38, 0.1);
+const districts = [
+  [0,0,2,3,0,4,2,3], [2,3,0,5,2,4,3,1],
+  [5,2,0,3,5,4,2,1], [0,3,4,2,5,3,1,1],
+];
+const melody = [3,2,4,2,3,1,2,4, 3,4,2,1,3,2,4,3];
+const bassPattern = [0,3,6,8,10,13];
+let nextBeat = 0, musicStep = 0;
+
+function scoreStep(step, at, unit) {
+  const s = step % 16, bar = Math.floor(step / 16);
+  const district = districts[Math.floor((sector-1)/5) % districts.length];
+  const chord = harmony[district[bar % 8]];
+  const fight = phase === 'fight', boss = bossRef?.type;
+  const busy = fight && (enemies.length >= 7 || boss);
+  const note = (shape, pitch, beats, vol, pan = 0, echo = false, hold = .16) => {
+    const f = hz(pitch);
+    voice(shape, f, f, beats*unit, vol, {at, music:true, pan, echo, hold:beats*unit*hold});
+  };
+
+  // Slow stereo swells underneath the short, syncopated bass notes.
+  if (s === 0) for (let i=1; i<=4; i++) {
+    const f = hz(chord[i]);
+    voice('velvet', f*.996, f*1.004, unit*18, i===4 ? .012 : .019,
+      {at, music:true, attack:unit*2, hold:unit*8, pan:i%2 ? -.64 : .64});
+  }
+  if (phase === 'cleared') return;
+  if (s%4===2 && (fight || s===6 || s===14)) {
+    note('glass', chord[melody[(s>>1)+(bar%2)*8]], 3.4, .029, s===6 ? -.48 : .4, true, .015);
+  }
+  if (!fight) return;
+  if (bassPattern.includes(s) || (busy && s===15)) {
+    const bass = chord[0] + (s===6 || s===13 ? 12 : 0);
+    note('reed', bass, 1.8, .066);
+    note('sine', bass, 2, .058);
+  }
+
+  // Four on the floor, gated backbeat, and alternating stereo hats.
+  if (s%4===0 || (busy && bar%2 && s===14)) {
+    voice('sine', 147, 39, .237, .17, {at,music:true,hold:.04});
+    air(3400, 300, .04, .063, {at,music:true});
+  }
+  if (s%8===4) {
+    voice('triangle', 215, 130, .15, .065, {at,music:true});
+    air(1900, 1100, .19, .16, {at,music:true,hold:.034,echo:true});
+    air(4600, 2400, .105, .077, {at:at+.016,music:true,pan:.28});
+  }
+  if (s%4===2 || (busy && s%2)) {
+    air(9700,6800,s%4===2 ? .112 : .045,s%4===2 ? .068 : .035,
+      {at:at+(s%2 ? .012 : 0),music:true,pan:s%8<4 ? -.44 : .44});
+  }
+  if (busy && s%4===1) note('velvet',chord[2]+12,1.6,.023,-.35,true);
+  if (boss==='boss' && s%2) {
+    note('chrome',chord[melody[s>>1]]+12,1.6,.025,Math.sin(step*.7)*.64,true);
+  } else if (boss==='thumperBoss' && (s===0 || s===3 || s===10 || s===11)) {
+    voice('chrome', 146, 49, .32, .077, {at,music:true,pan:s%2 ? .31 : -.31});
+  }
+  if (hp < stats.maxHp*.3 && (s===0 || s===3)) {
+    voice('sine',92,51,.21,.13,{at,music:true,hold:.045});
+  }
+}
+
+function updateMusic() {
+  if (!mixer || _audio.state !== 'running') return;
+  const now = _audio.currentTime;
+  const playing = state === 'playing' && phase !== 'upgrade' && !_muted && cfg.volume > 0;
+  const level = playing ? cfg.music : 0;
+  if (level !== mixer.musicLevel) {
+    mixer.music.output.gain.setTargetAtTime(level, now, level ? .045 : .012);
+    mixer.musicLevel = level;
+  }
+  if (!level) { nextBeat = 0; return; }
+  const unit = 15 / Math.min(142, 112 + Math.floor((sector-1)/2)*2 + (bossRef ? 10 : 0));
+  // Schedule just ahead of playback. Skip missed ticks after a suspended tab.
+  if (nextBeat < now) nextBeat = now + .01;
+  while (nextBeat < now + .14) {
+    scoreStep(musicStep++, nextBeat-now, unit);
+    nextBeat += unit;
   }
 }
 
@@ -3918,6 +3949,7 @@ function stepParticles(live) {
 
 function draw(dt, alpha = 1) {
   adaptResolution(dt);
+  updateMusic();
   const frozen = state === 'paused' || state === 'help' || (state === 'playing' && phase === 'upgrade');
   const live = frozen ? 0 : dt;
   if (state === 'paused') lockLost = false;        // the pause screen already took care of it
@@ -4346,7 +4378,7 @@ function drawRadar() {
 
 // ---- settings: the ? screen ------------------------------------------------------------
 function saveSettings() { saved.set('settings', cfg); applySettings(); }
-function applySettings() { setVolume(cfg.volume); }
+function applySettings() { setVolume(); }
 function settingText(d) {
   const v = cfg[d.id];
   if (d.id === 'difficulty' && runOn && v !== runDiff) return `${d.options[v]} · NEXT RUN`;
@@ -4404,6 +4436,8 @@ function render() {
 $('best').textContent = best === null ? '—' : formatScore(best);
 
 function show(next) {
+  if (next === 'paused' && state === 'playing') SFX.pause();
+  if (state === 'paused' && next === 'playing') SFX.resume();
   state = next;
   for (const id of ['title', 'paused', 'over', 'help']) $(id).classList.toggle('show', id === next || (id === 'over' && next === 'won'));
 }
@@ -4436,7 +4470,7 @@ let _accumulator = 0;
 function frame() {
   const dt = Math.min(_clock.getDelta(), 0.1);       // a hidden window must not leap ahead
 
-  if (wasPressed('mute')) { _muted = !_muted; saved.set('muted', _muted); }
+  if (wasPressed('mute')) { _muted = !_muted; saved.set('muted', _muted); setVolume(); }
   if (state === 'help') {
     if (helpInput()) show(_helpFrom);   // the game's settings screen
   } else if (wasPressed('help') && state !== 'playing') {
