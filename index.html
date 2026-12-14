@@ -56,6 +56,8 @@
   #popups span { position: absolute; left: 0; top: 0; will-change: transform, opacity; font-weight: bold; font-size: 18px; transform: translate(-50%, -50%); text-shadow: 0 0 6px var(--background); white-space: nowrap; }
   #upgrade { position: fixed; inset: 0; display: none; place-items: center; text-align: center; background: color-mix(in srgb, var(--background) 55%, transparent); }
   #upgrade.show { display: grid; }
+  body:has(#upgrade.show) :is(#hud, .layer) { visibility: hidden; }
+  #upgrade .dim { color: var(--ink); text-shadow: 0 1px 4px var(--background); }
   #upgrade h1 { margin: 0 0 6px; font-size: 44px; letter-spacing: 6px; color: var(--accent); }
   #cards { display: flex; gap: 18px; margin: 22px 0 14px; flex-wrap: wrap; justify-content: center; }
   #cards button { pointer-events: auto; width: 220px; min-height: 190px; padding: 18px 16px; border-radius: 14px; cursor: pointer; font: inherit; color: var(--foreground); text-align: left;
@@ -192,14 +194,12 @@
   .screen p { margin: 8px 0; font-size: 18px; }
   .key { color: var(--accent); }
   .dim { color: color-mix(in srgb, var(--foreground) 55%, var(--background)); }
-  #help > div { width: min(1120px, 90vw); padding: 18px 24px; }
-  @media (max-width: 1140px), (max-height: 730px) {
-    #help > div { zoom: .78; width: min(1120px, 117vw); }
-  }
+  #help > div { width: 1120px; padding: 18px 24px; zoom: var(--help-scale, 1); }
+  #upgrade > div { zoom: var(--card-scale, 1); }
+  body:has(.screen.show) #upgrade { visibility: hidden; }
   #help h1 { font-size: 44px; margin-bottom: 10px; }
   #help h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: 4px; font-weight: normal; color: color-mix(in srgb, var(--foreground) 55%, var(--background)); }
-  .help-cols { display: flex; gap: 40px; align-items: flex-start; justify-content: center; flex-wrap: wrap; text-align: left; }
-  #settings { min-width: 400px; }
+  .help-cols { display: grid; grid-template-columns: 420px 1fr; gap: 30px; align-items: start; text-align: left; }
   .set-row { pointer-events: auto; display: flex; justify-content: space-between; align-items: center; gap: 18px; padding: 3px 10px; border-radius: 8px; font-size: 16px; border: 1px solid transparent; cursor: pointer; }
   .set-row.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
   .set-val { display: flex; align-items: center; gap: 8px; min-width: 160px; }
@@ -1810,7 +1810,7 @@ function build() {
   ui.lock = lock;
   ui.locked = locked;
   canvas.addEventListener('mousedown', event => {
-    if (state === 'help') return;                 // the settings screen takes clicks for itself
+    if (state === 'help' || state === 'paused') return;
     if (event.button === 0) mouseFire = true;
     if (event.button === 2) adsHeld = state === 'playing';
     if (state !== 'playing' || phase !== 'upgrade') { wantMouse = true; lock(); }
@@ -1830,7 +1830,10 @@ function build() {
   // A key is a gesture the browser accepts for capturing the mouse again, for whoever aims with it.
   addEventListener('keydown', event => {
     if (!wantMouse || locked() || ['Escape', 'KeyP', 'KeyQ', 'KeyM', 'Slash'].includes(event.code)) return;
-    if (state === 'playing' && phase === 'upgrade' && !['Digit1', 'Digit2', 'Digit3', 'Space', 'Enter'].includes(event.code)) return;
+    if (state === 'playing' && phase === 'upgrade') {
+      const pick = ['Digit1', 'Digit2', 'Digit3'].indexOf(event.code);
+      if (upgradeT < .5 || (!ACTIONS.action.includes(event.code) && (pick < 0 || pick >= choices.length))) return;
+    }
     if (state === 'playing' || ((state === 'title' || state === 'over') && ['Space', 'Enter'].includes(event.code)) || (state === 'title' && event.code === 'KeyN' && checkpoint)) lock();
   });
   ui.cards.addEventListener('mouseover', event => {
@@ -1838,6 +1841,7 @@ function build() {
     if (b) { sel = Number(b.dataset.i); markSelected(); }
   });
   ui.cards.addEventListener('click', event => {
+    if (state !== 'playing' || phase !== 'upgrade' || upgradeT < .5) return;
     const b = event.target.closest('button');
     if (b) { pendingChoice = Number(b.dataset.i); if (wantMouse) lock(); }
   });
@@ -2338,6 +2342,7 @@ function lineOfSight(x1, y1, z1, x2, y2, z2) {
 // resizing targets costs a frame, so a single hitch should never trigger it.
 const renderScales = [1, .85, .75, .65];
 let scaleIndex = 0, sampleTime = 0, sampleFrames = 0, fastWindows = 0;
+let recoveryWindows = 4, testingRaise = false;
 
 function sizeBuffers() {
   const ratio = Math.min(devicePixelRatio, 2) * renderScales[scaleIndex];
@@ -2351,8 +2356,13 @@ function sizeBuffers() {
 }
 
 function resized() {
+  // Keep both columns and the upgrade choices visible in tiled windows.
+  const style = document.documentElement.style;
+  style.setProperty('--help-scale', Math.min(1, innerWidth/1200, innerHeight/740));
+  style.setProperty('--card-scale', Math.min(1, innerWidth/740, innerHeight/420));
   scaleIndex = cfg.resolution === 2 ? 2 : 0;
   sampleTime = sampleFrames = fastWindows = 0;
+  recoveryWindows = 4; testingRaise = false;
   sizeBuffers();
 }
 
@@ -2367,10 +2377,17 @@ function adaptResolution(dt) {
   if (sampleTime < 2 || sampleFrames < 24) return;
   const ms = sampleTime * 1000 / sampleFrames;
   sampleTime = sampleFrames = 0;
-  fastWindows = ms < 14 ? fastWindows + 1 : 0;
+  // A vsynced 60 Hz display cannot report a 14 ms frame. Probe a higher
+  // scale after stable play, backing off if the extra pixels immediately cost FPS.
+  fastWindows = ms < 17.5 ? fastWindows + 1 : 0;
   const previous = scaleIndex;
-  if (ms > 20) scaleIndex = Math.min(scaleIndex + (ms > 32 ? 2 : 1), renderScales.length - 1);
-  else if (fastWindows >= 4) scaleIndex = Math.max(0, scaleIndex - 1);
+  if (ms > 20) {
+    if (testingRaise) recoveryWindows = Math.min(32, recoveryWindows * 2);
+    scaleIndex = Math.min(scaleIndex + (ms > 32 ? 2 : 1), renderScales.length - 1);
+  } else if (scaleIndex && fastWindows >= recoveryWindows) {
+    scaleIndex--;
+  }
+  testingRaise = scaleIndex < previous;
   if (previous !== scaleIndex) {
     fastWindows = 0;
     sizeBuffers();
@@ -2390,8 +2407,11 @@ function reset() {
   runTime = 0; perfects = 0;
   ui.upgrade.classList.remove('show');
   lastLayout = '';
-  const start = Math.max(1, Math.floor(Number(launchParam('sector')) || 1));
-  for (let n = 1; n < start; n++) levelUpRandomly();
+  const requested = Math.floor(Number(launchParam('sector')));
+  const start = Number.isSafeInteger(requested) && requested > 0 ? requested : 1;
+  for (let n = 1; n < start; n++) {
+    if (!levelUpRandomly()) break;
+  }
   weapon = null; emerg = null; scavenging = false; modReserve = 0;
   ammo = stats.mag; reserve = stats.mag * DF.mags;
   if (played && checkpoint) return resumeRun(checkpoint);
@@ -2405,18 +2425,18 @@ function resumeRun(c) {
   levels = { ...c.levels };
   hp = Math.min(c.hp, stats.maxHp); score = c.score; kills = c.kills ?? 0; shots = c.shots ?? 0; hits = c.hits ?? 0;
   nova = c.nova ?? 0; runTime = c.runTime ?? 0; perfects = c.perfects ?? 0;
-  ammo = 0; reserve = 0;
-  startSector(c.sector, c.layout);
   ammo = c.ammo ?? stats.mag; reserve = c.reserve ?? 0;
-  saveCheckpoint();
+  startSector(c.sector, c);
 }
 
 // #sector=N starts further in, with as many upgrades as a player would have picked on the way.
 function levelUpRandomly() {
   const options = UPGRADES.filter(u => (levels[u.id] ?? 0) < u.max && u.id !== 'repair');
+  if (!options.length) return false;
   const u = options[Math.floor(random() * options.length)];
   levels[u.id] = (levels[u.id] ?? 0) + 1;
   u.apply(stats);
+  return true;
 }
 
 function clearWorld() {
@@ -2432,25 +2452,26 @@ function clearWorld() {
   bossRef = null;
 }
 
-function startSector(n, layoutKey = null) {
+function startSector(n, restored = null) {
+  const layoutKey = restored?.layout;
   nextBeat = musicStep = 0;
   sector = n;
   waves = n % 5 === 0 ? 2 : n <= 2 ? 2 : n <= 6 ? 3 : 4;
   wave = 0; queue = []; spawnClock = 0; waveGap = 0;
   clearWorld();
-  const layout = LAYOUTS[layoutKey] ? LAYOUTS[lastLayout = layoutKey] : layoutFor(n);
+  const layout = Object.hasOwn(LAYOUTS, layoutKey) ? LAYOUTS[lastLayout = layoutKey] : layoutFor(n);
   buildArena(layout);
   px = 0; pz = SPAWN_Z; pvx = 0; pvz = 0; yaw = 0; pitch = 0;
   phase = 'intro'; phaseT = 0; sectorTime = 0; flawless = true;
   if (weapon) ammo = rifleMag;
   weapon = null; reloading = false; overcharged = false; jamT = 0; emerg = null; scavenging = false;
   // A new sector starts with the magazine topped up from the reserve.
-  ammo += takeReserve(stats.mag - ammo);
+  if (!restored) ammo += takeReserve(stats.mag - ammo);
   py = 0; vy = 0; grounded = true; airJumps = stats.airJumps; ppx = px; ppy = 0; ppz = pz; eye = EYE;
   const fresh = { 2: TYPES.crawler.name, 3: 'CHARGERS', 4: 'BRUTES', 6: `${TYPES.sniper.name} & ${TYPES.thumper.name}`, 7: TYPES.bulwark.name }[n];
   banner(`SECTOR ${n}`, n % 5 === 0 ? `${layout.name} · ${n % 10 === 0 ? 'THE THUMPER' : 'A WARDEN'} AWAITS` : fresh ? `${layout.name} · NEW: ${fresh}` : layout.name, 2.4);
   if (n > bestSector && booted && played) { bestSector = n; saved.set('bestSector', n); ui.titleBest(); }
-  if (played) saveCheckpoint();       // the checkpoint: every sector a run reaches, never the title's backdrop
+  if (played && !restored) saveCheckpoint();
   if (state === 'playing') SFX.sectorStart();
 }
 
