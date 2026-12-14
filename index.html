@@ -8,12 +8,6 @@
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--background); color: var(--foreground); font-family: ui-monospace, "JetBrainsMono Nerd Font", monospace; }
   canvas { display: block; }
-  #hud { position: fixed; inset: 16px 20px auto 20px; display: flex; justify-content: space-between; align-items: flex-start; font-size: 20px; pointer-events: none; text-shadow: 0 0 8px var(--background); }
-  #hud .big { font-size: 30px; font-weight: bold; color: var(--foreground); }
-  #combo { font-size: 18px; color: var(--accent); min-height: 24px; }
-  #sector-line { text-align: center; letter-spacing: 3px; font-size: 18px; }
-  #enemies-line { text-align: center; font-size: 15px; }
-  #hud-right { text-align: right; }
   .layer { position: fixed; pointer-events: none; }
   #crosshair { left: 50%; top: 50%; width: 0; height: 0; }
   #crosshair i { position: absolute; background: var(--foreground); box-shadow: 0 0 0 1px color-mix(in srgb, var(--background) 70%, transparent); }
@@ -54,22 +48,9 @@
   #flash { inset: 0; opacity: 0; background: var(--foreground); }
   #dmgdir { left: 50%; top: 50%; width: 0; height: 0; opacity: 0; }
   #dmgdir i { position: absolute; left: -90px; top: -230px; width: 180px; height: 34px; border-radius: 50% 50% 0 0 / 100% 100% 0 0; border-top: 7px solid var(--red); filter: drop-shadow(0 0 6px var(--red)); }
-  #bottom { left: 20px; right: 20px; bottom: 18px; display: flex; align-items: flex-end; gap: 18px; }
-  #radar { width: 150px; height: 150px; border-radius: 50%; }
-  .bars { display: flex; flex-direction: column; gap: 8px; width: min(300px, 32vw); font-size: 14px; }
-  .bar { position: relative; height: 14px; border-radius: 7px; overflow: hidden; background: color-mix(in srgb, var(--foreground) 12%, transparent); border: 1px solid color-mix(in srgb, var(--foreground) 20%, transparent); }
-  .bar > b { position: absolute; inset: 0 auto 0 0; width: 100%; border-radius: 7px; transition: width .12s; }
-  #hp-bar b { background: var(--green); box-shadow: 0 0 10px var(--green); }
-  #hp-bar.low b { background: var(--red); box-shadow: 0 0 12px var(--red); }
-  #nova-bar b { background: var(--accent); }
-  #nova-bar.ready b { background: var(--yellow); box-shadow: 0 0 14px var(--yellow); }
-  #dash-bar { height: 8px; } #dash-bar b { background: var(--cyan); }
-  .bar-label { display: flex; justify-content: space-between; text-shadow: 0 0 6px var(--background); }
   #banner { left: 0; right: 0; top: 24%; text-align: center; opacity: 0; }
   #banner h2 { margin: 0; font-size: 56px; letter-spacing: 10px; color: var(--accent); text-shadow: 0 0 24px color-mix(in srgb, var(--accent) 60%, transparent), 0 0 4px var(--background); }
   #banner p { margin: 6px 0 0; font-size: 20px; letter-spacing: 4px; text-shadow: 0 0 6px var(--background); }
-  #boss { left: 50%; top: 92px; width: min(560px, 70vw); transform: translateX(-50%); text-align: center; display: none; font-size: 14px; letter-spacing: 4px; }
-  #boss .bar { height: 12px; margin-top: 4px; } #boss .bar b { background: var(--red); box-shadow: 0 0 12px var(--red); }
   #mousehint { left: 0; right: 0; top: 60%; text-align: center; font-size: 15px; display: none; }
   #popups { inset: 0; overflow: hidden; }
   #popups span { position: absolute; left: 0; top: 0; will-change: transform, opacity; font-weight: bold; font-size: 18px; transform: translate(-50%, -50%); text-shadow: 0 0 6px var(--background); white-space: nowrap; }
@@ -84,13 +65,9 @@
   #cards .name { display: block; margin: 8px 0; font-size: 21px; font-weight: bold; color: var(--accent); }
   #cards .desc { font-size: 15px; line-height: 1.4; }
   #cards .lvl { display: block; margin-top: 10px; font-size: 13px; }
-  #ammo { margin-left: auto; text-align: right; text-shadow: 0 0 8px var(--background); }
-  #ammo-count { font-size: 46px; font-weight: bold; line-height: 1; }
-  #ammo-count span { font-size: 20px; font-weight: normal; }
   #ammo.low #ammo-num { color: var(--yellow); }
   #ammo.empty #ammo-num, #ammo.reloading #ammo-num { color: var(--red); }
   #ammo.over #ammo-num { color: var(--yellow); text-shadow: 0 0 14px var(--yellow), 0 0 4px var(--background); }
-  #ammo-state { font-size: 14px; letter-spacing: 3px; min-height: 18px; margin-top: 4px; }
   #ammo.over #ammo-state { color: var(--yellow); }
   #reload { left: 50%; top: calc(50% + 44px); width: 320px; transform: translateX(-50%); text-align: center; font-size: 13px; letter-spacing: 3px; text-shadow: 0 0 6px var(--background); }
   #reload-text { min-height: 17px; }
@@ -111,7 +88,7 @@
   .screen { position: fixed; inset: 0; display: none; place-items: center; text-align: center; pointer-events: none; background: color-mix(in srgb, var(--background) 45%, transparent); }
   .screen.show { display: grid; }
   .screen > div { padding: 28px 44px; border-radius: 14px; background: color-mix(in srgb, var(--background) 88%, transparent); border: 1px solid color-mix(in srgb, var(--foreground) 14%, transparent); }
-  .screen button, .screen [data-click] { pointer-events: auto; }
+  .screen button { pointer-events: auto; }
   .screen h1 { margin: 0 0 16px; font-size: 64px; letter-spacing: 4px; color: var(--accent); }
   /* The title: just the name, a line, and the way in, over the arena slowly turning behind. */
   :root {
@@ -150,34 +127,75 @@
   .screen:not(#title) h1, #banner h2 { font-family: sans-serif; font-weight: 1000; font-style: italic; letter-spacing: .03em; }
   #banner h2 { color: var(--ink); text-shadow: 0 3px var(--accent), 0 0 20px var(--background); }
   #banner-sub { display:inline-block; background:var(--glass); padding: 5px 14px; }
-  #hud { font-size: 15px; letter-spacing: 1px; }
-  #hud > div, .bars, #ammo { background: var(--glass); padding: 8px 14px; border-inline-start: 3px solid var(--accent); }
-  #hud > :nth-child(2) { position:absolute; left:50%; transform:translateX(-50%); text-align:center; border:0; border-bottom:2px solid var(--accent); padding-inline: 30px; clip-path:polygon(0 0,100% 0,90% 100%,10% 100%); }
-  #hud #hud-right, #bottom #ammo { border:0; border-right: 3px solid var(--cyan); }
-  #hud .dim, #bottom .dim, #mousehint { color:var(--ink); }
-  #score::before { content:'SCORE'; font-size:11px; letter-spacing: .2em; color:var(--accent); margin-right:12px; }
-  #combo:empty { display:none; }
-  #radar { width:clamp(90px,13vw,156px); height:auto; background:var(--glass); outline:1px solid var(--edge); outline-offset:3px; }
-  .bars { width:min(21vw,270px); gap:5px; font-size:clamp(11px,1vw,15px); }
-  .bars .bar, .bars .bar b, #boss .bar, #boss .bar b { border-radius:0; }
-  .bars .bar { height:8px; }
-  .bars .bar::after { content:''; position:absolute; inset:0; background:repeating-linear-gradient(90deg,transparent 0 calc(10% - 2px),var(--background) calc(10% - 2px) 10%); }
+  /* Keep the center clear. The edge fades back the numbers over bright scenery. */
+  #hud, #bottom {
+    --pad: clamp(10px, 1.15vw, 20px);
+    --panel: color-mix(in srgb, var(--background) 80%, transparent);
+    position: fixed; left: var(--pad); right: var(--pad); display: flex;
+    pointer-events: none; font-size: clamp(11px, .86vw, 14px); line-height: 1.2;
+    text-shadow: 0 0 4px var(--background); font-variant-numeric: tabular-nums;
+  }
+  #hud { top: var(--pad); align-items: flex-start; justify-content: space-between; }
+  #hud-left, #hud-right, #ammo, .bars { padding: 5px 10px; }
+  #hud-left, .bars { background: linear-gradient(90deg, var(--glass), var(--panel)); border-left: 2px solid var(--accent); }
+  #hud-right, #ammo { background: linear-gradient(90deg, var(--panel), var(--glass)); text-align: right; border-right: 2px solid var(--cyan); }
+  #score { font-size: 1.65em; font-weight: bold; }
+  #score::before { content: 'SCORE'; font-size: .58em; letter-spacing: .12em; color: var(--accent); margin-right: 8px; }
+  #combo { color: var(--accent); font-weight: bold; }
+  #hud .dim, #bottom .dim, #mousehint { color: var(--ink); }
+  #mission {
+    position: absolute; left: 50%; transform: translateX(-50%); display: flex;
+    align-items: center; padding: 6px 18px; letter-spacing: .08em;
+    background: var(--glass); border-bottom: 2px solid var(--accent);
+    clip-path: polygon(0 0, 100% 0, calc(100% - 10px) 100%, 10px 100%);
+  }
+  #sector-line { font-weight: bold; }
+  #enemies-line:not(:empty) { margin-left: 10px; padding-left: 10px; border-left: 1px solid var(--edge); }
+  #boss { left: 50%; top: 56px; width: min(400px, 45vw); transform: translateX(-50%); text-align: center; display: none; font-size: 13px; letter-spacing: 3px; text-shadow: 0 1px 3px var(--background); }
+  #boss .bar { height: 6px; margin-top: 3px; }
+  #boss .bar b { background: var(--red); }
+  #fps { right: 14px; top: 68px; font-size: 12px; display: none; }
+  #bottom { bottom: var(--pad); gap: 10px; align-items: flex-end; }
+  #radar { width: clamp(72px, 9.4vmin, 112px); height: auto; border-radius: 50%; background: var(--panel); outline: 1px solid var(--edge); outline-offset: 1px; }
+  .bars { width: clamp(176px, 15vw, 234px); display: grid; grid-template-columns: 1.2fr 1fr; gap: 6px 12px; }
+  .bars > :first-child { grid-column: 1 / -1; }
+  .bar-label { display: flex; justify-content: space-between; margin-bottom: 3px; }
+  .bar { position: relative; height: 4px; overflow: hidden; background: color-mix(in srgb, var(--foreground) 24%, transparent); }
+  .bar > b { position: absolute; inset: 0 auto 0 0; width: 100%; transition: width .12s; }
+  #hp-bar { height: 7px; }
+  #hp-bar::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(90deg,transparent 0 calc(10% - 2px),var(--background) calc(10% - 2px) 10%); }
+  #hp-bar b { background: var(--green); }
+  #hp-bar.low b { background: var(--red); }
+  #nova-bar b { background: var(--accent); }
+  #nova-bar.ready b { background: var(--yellow); }
+  #dash-bar b { background: var(--cyan); }
+  #ammo { margin-left: auto; }
+  #ammo-count { font-size: 2.35em; line-height: 1; }
+  #ammo-count span { font-size: .52em; }
+  #ammo-state:not(:empty) { margin-top: 3px; letter-spacing: .08em; }
+  #weapon-name { font-weight: bold; margin-bottom: 3px; letter-spacing: .04em; }
+  @media (max-width: 760px) {
+    #mission { flex-direction: column; gap: 2px; }
+    #enemies-line:not(:empty) { margin: 0; padding: 0; border: none; }
+    #hud-left, #hud-right, .bars, #ammo { padding-inline: 6px; }
+  }
   @media (max-aspect-ratio: 6/5) {
     #title > div { width: 80vw; }
     #title { background: linear-gradient(transparent, var(--glass) 46%); }
     #title h1 { margin-top: 12vh; }
-    #hud, #bottom { zoom: .74; }
   }
   @media (max-height:700px) {
     #title .tagline { margin-bottom:4vh; }
     #title:has(#runs-title:not([hidden])) > div, #over > div { zoom:.76; }
-    #bottom, #hud { zoom:.85; }
   }
   #runs-title { margin-top: 18px; border-collapse: separate; border-spacing: 0; padding: 8px 10px; }
   .screen p { margin: 8px 0; font-size: 18px; }
   .key { color: var(--accent); }
   .dim { color: color-mix(in srgb, var(--foreground) 55%, var(--background)); }
-  #help > div { max-width: min(1180px, 94vw); padding: 22px 36px; }
+  #help > div { width: min(1120px, 90vw); padding: 18px 24px; }
+  @media (max-width: 1140px), (max-height: 730px) {
+    #help > div { zoom: .78; width: min(1120px, 117vw); }
+  }
   #help h1 { font-size: 44px; margin-bottom: 10px; }
   #help h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: 4px; font-weight: normal; color: color-mix(in srgb, var(--foreground) 55%, var(--background)); }
   .help-cols { display: flex; gap: 40px; align-items: flex-start; justify-content: center; flex-wrap: wrap; text-align: left; }
@@ -188,8 +206,6 @@
   .set-val b { flex: 1; text-align: center; color: var(--accent); }
   .set-val button { pointer-events: auto; font: inherit; width: 28px; height: 26px; padding: 0; border-radius: 6px; cursor: pointer; color: var(--foreground); background: color-mix(in srgb, var(--foreground) 10%, transparent); border: 1px solid color-mix(in srgb, var(--foreground) 25%, transparent); }
   #help table { margin: 0; border-spacing: 14px 4px; font-size: 15px; text-align: left; }
-  #weapon-name { font-size: clamp(11px, 1vw, 14px); letter-spacing: clamp(.5px, .08vw, 1.5px); font-weight: bold; margin-bottom: 4px; }
-  #fps { right: 20px; top: 92px; font-size: 13px; display: none; }
   /* Jump warning: bars close in on JUMP as a ground attack nears; at the moment to jump it turns red. */
   #jumpwarn { left: 50%; top: 63%; transform: translateX(-50%); display: none; --jc: var(--yellow); }
   #jumpwarn.now { --jc: var(--red); }
@@ -236,20 +252,26 @@
 <div id="mousehint" class="layer dim">Click to aim with the mouse · or turn with <span class="key">← →</span></div>
 
 <div id="hud">
-  <div id="hud-left"><div class="big" id="score">0</div><div id="combo"></div></div>
-  <div><div id="sector-line">SECTOR 1</div><div id="enemies-line" class="dim"></div></div>
+  <div id="hud-left"><div id="score">0</div><div id="combo"></div></div>
+  <div id="mission"><div id="sector-line">SECTOR 1</div><div id="enemies-line" class="dim"></div></div>
   <div id="hud-right" class="dim">BEST <span id="best">—</span><div id="best-sector"></div></div>
 </div>
 
 <div id="bottom" class="layer">
   <canvas id="radar" width="300" height="300"></canvas>
   <div class="bars">
-    <div class="bar-label"><span>INTEGRITY</span><span id="hp-text">100</span></div>
-    <div class="bar" id="hp-bar"><b></b></div>
-    <div class="bar-label"><span>NOVA <span class="key">E</span></span><span id="nova-text">0%</span></div>
-    <div class="bar" id="nova-bar"><b></b></div>
-    <div class="bar-label"><span>DASH <span class="key">Shift</span></span><span></span></div>
-    <div class="bar" id="dash-bar"><b></b></div>
+    <div>
+      <div class="bar-label">INTEGRITY<span id="hp-text">100</span></div>
+      <div class="bar" id="hp-bar"><b></b></div>
+    </div>
+    <div>
+      <div class="bar-label"><span>NOVA <span class="key">E</span></span><span id="nova-text">0%</span></div>
+      <div class="bar" id="nova-bar"><b></b></div>
+    </div>
+    <div>
+      <div class="bar-label">DASH<span class="key">Shift</span></div>
+      <div class="bar" id="dash-bar"><b></b></div>
+    </div>
   </div>
   <div id="ammo"><div id="weapon-name" class="dim">PULSE RIFLE</div><div id="ammo-count"><b id="ammo-num">24</b> <span id="ammo-max">/ 24</span></div><div id="ammo-state" class="dim"></div></div>
 </div>
@@ -339,12 +361,11 @@ const PALETTE = themed({
 });
 const BEST_IS = 'higher';                 // 'lower' for times and move counts: then only a won round can set it
 const formatScore = value => Math.floor(value).toLocaleString();
-const KEY_REPEAT = false;                 // true: a held move key repeats, for cursors on boards and cards
 
 // =============================================================================
 // THE FRAME, PART ONE: what the game builds on. Keep it; change only ACTIONS, the camera,
-// the lights and the fog. The game may use: renderer, scene, camera, sun, fitCamera, saved,
-// FIXED_SEED, random, isHeld, wasPressed, pointer, wasClicked, pick, pickPlane, sound, noise,
+// the lights and the fog. The game may use: renderer, scene, camera, sun, saved,
+// FIXED_SEED, random, isHeld, wasPressed, sound, noise,
 // score, best, state, shake, $. Names starting with _ are the frame's alone.
 // =============================================================================
 
@@ -422,29 +443,6 @@ sun.shadow.mapSize.set(1024, 1024);
 Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20, near: 1, far: 50 });
 scene.add(sun);
 
-// Aim the camera down at a width × depth area around target, tilted from the horizontal, and back it
-// off until all four corners of the area are inside the window with a margin. Call it from resized().
-function fitCamera(width, depth, { tilt = 0.9, target = [0, 0, 0], margin = 0.9 } = {}) {
-  const corners = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z]) => new THREE.Vector3(target[0] + x * width / 2, target[1], target[2] + z * depth / 2));
-  const place = distance => {
-    camera.position.set(target[0], target[1] + distance * Math.sin(tilt), target[2] + distance * Math.cos(tilt));
-    camera.lookAt(...target);
-    camera.updateMatrixWorld();
-  };
-  const fits = () => corners.every(corner => {
-    if (corner.clone().applyMatrix4(camera.matrixWorldInverse).z >= 0) return false;   // behind the camera
-    const p = corner.clone().project(camera);
-    return Math.abs(p.x) <= margin && Math.abs(p.y) <= margin;
-  });
-  let near = 0.5, far = 1000;
-  for (let i = 0; i < 40; i++) {
-    const distance = (near + far) / 2;
-    place(distance);
-    if (fits()) far = distance; else near = distance;
-  }
-  place(far);
-}
-
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
@@ -460,36 +458,28 @@ const ACTIONS = {
   pick1: ['Digit1'], pick2: ['Digit2'], pick3: ['Digit3'], sensDown: ['BracketLeft'], sensUp: ['BracketRight'],
   newRun: ['KeyN'], action: ['Space', 'Enter'], pause: ['Escape', 'KeyP'], leave: ['KeyQ'], mute: ['KeyM'], help: ['Slash'],
 };
+const actionKeys = new Set(Object.values(ACTIONS).flat());
 const _held = new Set(), _pressed = new Set(), _stepPressed = new Set();
 let _inStep = false;
 const isHeld = action => ACTIONS[action].some(code => _held.has(code));
 const wasPressed = action => ACTIONS[action].some(code => (_inStep ? _stepPressed : _pressed).has(code));
 addEventListener('keydown', event => {
-  if (Object.values(ACTIONS).flat().includes(event.code)) event.preventDefault();
-  const moving = ['left', 'right', 'up', 'down'].some(action => ACTIONS[action].includes(event.code));
-  if (!event.repeat || (KEY_REPEAT && moving)) { _pressed.add(event.code); _stepPressed.add(event.code); }
+  if (actionKeys.has(event.code)) event.preventDefault();
+  if (!event.repeat) { _pressed.add(event.code); _stepPressed.add(event.code); }
   _held.add(event.code);
   _unlockSound();
 });
 addEventListener('keyup', event => _held.delete(event.code));
 addEventListener('blur', () => { _held.clear(); if (state === 'playing') show('paused'); });
 
-// The mouse, for games that want it. pointer.x/y run -1..1 across the window; wasClicked(button) works
-// like wasPressed (0 left, 1 middle, 2 right); pick(objects) is the nearest hit under the pointer, or null.
-const pointer = new THREE.Vector2(), _clicks = new Set(), _stepClicks = new Set(), _raycaster = new THREE.Raycaster();
-const wasClicked = (button = 0) => (_inStep ? _stepClicks : _clicks).has(button);
-renderer.domElement.addEventListener('pointermove', event => pointer.set(event.clientX / innerWidth * 2 - 1, -(event.clientY / innerHeight) * 2 + 1));
-renderer.domElement.addEventListener('pointerdown', event => { _clicks.add(event.button); _stepClicks.add(event.button); _unlockSound(); });
+// Only the title and end screens use a click to start a round.
+let clicked = false;
+renderer.domElement.addEventListener('pointerdown', event => {
+  if (event.button === 0) clicked = true;
+  _unlockSound();
+});
 renderer.domElement.addEventListener('contextmenu', event => event.preventDefault());
 document.addEventListener('mousedown', event => { if (event.target.closest('button')) event.preventDefault(); });  // a clicked button must not keep focus for Space
-function pick(objects) {
-  _raycaster.setFromCamera(pointer, camera);
-  return _raycaster.intersectObjects(objects, true)[0] ?? null;
-}
-function pickPlane(y = 0) {
-  _raycaster.setFromCamera(pointer, camera);
-  return _raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), new THREE.Vector3());
-}
 
 // Sound, synthesized so the game stays one file. Browsers allow it only after a key press or click.
 let _audio = null, _muted = saved.get('muted', false);
@@ -963,7 +953,8 @@ const SETTINGS = [
   { id: 'difficulty', label: 'Difficulty',        options: ['EASY', 'NORMAL', 'HARD'] },
   { id: 'autoReload', label: 'Auto reload',       bool: true },
   { id: 'bloom',      label: 'Bloom glow',        bool: true },
-  { id: 'resolution', label: '3D resolution',     options: ['AUTO', 'NATIVE', '75%'] },
+  // Preserve stored indices (0 dynamic, 1 native, 2 fixed) while cycling in display order.
+  { id: 'resolution', label: '3D resolution',     options: ['Dynamic', 'Native', '75% Res'], order: [0, 2, 1] },
   { id: 'fps',        label: 'Show FPS',          bool: true },
 ];
 const cfg = { sens: saved.get('sens', 0.0022) / 0.0022, invert: false, fov: 75, volume: 1, music: 1, shake: 1, difficulty: 1, autoReload: true, bloom: true, resolution: 0, fps: false };
@@ -1667,7 +1658,7 @@ function build() {
 
   // The HUD's live parts.
   for (const id of ['hp-bar', 'hp-text', 'nova-bar', 'nova-text', 'dash-bar', 'combo', 'sector-line', 'enemies-line', 'banner', 'banner-title', 'banner-sub',
-    'boss', 'boss-fill', 'boss-name', 'crosshair', 'hitmark', 'vignette', 'flash', 'dmgdir', 'mousehint', 'upgrade', 'cards', 'upgrade-title', 'upgrade-sub', 'title-best', 'best-sector',
+    'boss', 'boss-fill', 'boss-name', 'crosshair', 'hitmark', 'vignette', 'flash', 'dmgdir', 'mousehint', 'upgrade', 'cards', 'upgrade-title', 'upgrade-sub', 'best-sector',
     'ammo', 'ammo-num', 'ammo-max', 'ammo-state', 'reload', 'reload-text', 'reload-bar', 'reload-fill', 'reload-zone', 'reload-cursor', 'weapon-name', 'fps', 'cachemark', 'jumpwarn', 'jw-l', 'jw-r', 'groundglow', 'hud-left', 'hud-right', 'bottom', 'speed', 'killring']) ui[id] = $(id);
   ui.cacheText = ui.cachemark.querySelector('span');
   ui.hpFill = ui['hp-bar'].firstElementChild;
@@ -4364,6 +4355,7 @@ function settingText(d) {
 function changeSetting(i, dir) {
   const d = SETTINGS[i];
   if (d.bool) cfg[d.id] = !cfg[d.id];
+  else if (d.order) cfg[d.id] = d.order[(d.order.indexOf(cfg[d.id]) + dir + d.order.length) % d.order.length];
   else if (d.options) cfg[d.id] = (cfg[d.id] + dir + d.options.length) % d.options.length;
   else cfg[d.id] = clamp(Math.round((cfg[d.id] + dir * d.step) / d.step) * d.step, d.min, d.max);
   if (d.id === 'resolution') resized();
@@ -4419,7 +4411,6 @@ function show(next) {
 function startRound() {
   reset();
   _stepPressed.clear();               // the key that started the round is not its first move
-  _stepClicks.clear();
   show('playing');
   SFX.confirm();
 }
@@ -4455,7 +4446,7 @@ function frame() {
     history.back();                                      // back to Game Vibes, which opened the game
   } else if (state === 'title' || state === 'over' || state === 'won') {
     const kept = typeof screenInput === 'function' && [..._pressed].some(code => screenInput(code));
-    if (!kept && (wasPressed('action') || wasClicked(0))) startRound();
+    if (!kept && (wasPressed('action') || clicked)) startRound();
   } else if (state === 'paused') {
     if (wasPressed('pause')) show('playing');
     else if (wasPressed('leave') && history.length > 1) history.back();   // back to Game Vibes, mid-round
@@ -4468,13 +4459,12 @@ function frame() {
       update(STEP);
       _inStep = false;
       _stepPressed.clear();
-      _stepClicks.clear();
       _accumulator -= STEP;
     }
   }
-  if (state !== 'playing') { _accumulator = 0; _stepPressed.clear(); _stepClicks.clear(); }
+  if (state !== 'playing') { _accumulator = 0; _stepPressed.clear(); }
   _pressed.clear();
-  _clicks.clear();
+  clicked = false;
 
   if (typeof draw === 'function') draw(dt, _accumulator / STEP);
   if (score !== lastScore) { lastScore = score; txt($('score'), formatScore(score)); }
