@@ -203,7 +203,7 @@
   .set-row { pointer-events: auto; display: flex; justify-content: space-between; align-items: center; gap: 18px; padding: 3px 10px; border-radius: 8px; font-size: 16px; border: 1px solid transparent; cursor: pointer; }
   .set-row.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
   .set-val { display: flex; align-items: center; gap: 8px; min-width: 160px; }
-  .set-val b { flex: 1; text-align: center; color: var(--accent); }
+  .set-val b { white-space: nowrap; flex: 1; text-align: center; color: var(--accent); }
   .set-val button { pointer-events: auto; font: inherit; width: 28px; height: 26px; padding: 0; border-radius: 6px; cursor: pointer; color: var(--foreground); background: color-mix(in srgb, var(--foreground) 10%, transparent); border: 1px solid color-mix(in srgb, var(--foreground) 25%, transparent); }
   #help table { margin: 0; border-spacing: 14px 4px; font-size: 15px; text-align: left; }
   /* Jump warning: bars close in on JUMP as a ground attack nears; at the moment to jump it turns red. */
@@ -565,6 +565,138 @@ function createMixer(a) {
   return {master, music, fx, duck, noise, waves, musicLevel: 0};
 }
 
+// The listener stays at the Web Audio origin. Transform each world source into
+// camera space so panning follows the same yaw, pitch and roll as the picture.
+const HEADPHONES = 0, ORIGINAL = 2;
+const BINAURAL_LIMIT = 12, SPATIAL_LIMIT = 20;
+const spatialSlots = [];
+const localSound = new THREE.Vector3(), inverseView = new THREE.Quaternion();
+let cueSlot = null;
+
+// One short stereo impulse for the whole arena. Reflections off the deck arrive
+// first, then the side walls and a diffuse tail. No external audio files.
+function arenaRoom(a, destination) {
+  const room = a.createConvolver(), send = a.createGain(), high = a.createBiquadFilter();
+  const noise = effectStream(0x5ea7);
+  const ir = a.createBuffer(2, Math.ceil(a.sampleRate * .46), a.sampleRate);
+  for (let channel = 0; channel < 2; channel++) {
+    const data = ir.getChannelData(channel);
+    for (const [ms, strength] of [[13,.31],[31,.25],[56,-.18],[83,.12]]) {
+      data[Math.round((ms + channel * (ms % 7 - 3)) * a.sampleRate / 1000)] = strength;
+    }
+    for (let i = Math.round(.045*a.sampleRate); i < data.length; i++) {
+      data[i] += (noise()*2-1) * .012 * Math.exp(-12*(i/a.sampleRate-.045));
+    }
+  }
+  room.normalize = false;
+  room.buffer = ir;
+  high.type = 'highpass';
+  high.frequency.value = 230;
+  send.gain.value = .28;
+  send.connect(high).connect(room).connect(destination);
+  return send;
+}
+
+function makeSlot(hrtf) {
+  const a = _audio, filter = a.createBiquadFilter(), level = a.createGain();
+  const pan = a.createPanner();
+  pan.panningModel = hrtf ? 'HRTF' : 'equalpower';
+  // Use our own bounded distance curve to keep faraway events audible.
+  pan.rolloffFactor = 0;
+  filter.Q.value = -3;
+  filter.connect(level).connect(pan).connect(mixer.fx.output);
+  mixer.room ??= arenaRoom(a, mixer.fx.output);
+  level.connect(mixer.room);
+  return {filter, level, pan, until:0, follow:null, pitches:[], position:new THREE.Vector3()};
+}
+
+function placeSound(slot, now, start) {
+  const p = slot.position, ear = camera.position;
+  const dx = p.x-ear.x, dy = p.y-ear.y, dz = p.z-ear.z;
+  const distance = Math.sqrt(dx*dx + dy*dy + dz*dz);
+  localSound.set(dx,dy,dz).applyQuaternion(inverseView);
+  if (distance < .01) localSound.set(0,0,-.01);
+  const pan = slot.pan;
+  if (start) {
+    pan.positionX.setValueAtTime(localSound.x, now);
+    pan.positionY.setValueAtTime(localSound.y, now);
+    pan.positionZ.setValueAtTime(localSound.z, now);
+  } else {
+    pan.positionX.setTargetAtTime(localSound.x, now, .009);
+    pan.positionY.setTargetAtTime(localSound.y, now, .009);
+    pan.positionZ.setTargetAtTime(localSound.z, now, .009);
+  }
+  // Test the segment, not the infinite ray. Ignore the surface at the endpoint.
+  if (start || now >= slot.checkAt) {
+    slot.blocked = false;
+    for (const b of boxes) {
+      if (rayBox(ear.x,ear.y,ear.z,dx,dy,dz,b) < .985) { slot.blocked = true; break; }
+    }
+    slot.checkAt = now + .065;
+  }
+  const cutoff = slot.blocked ? 1550 : Math.max(6000,19000 - distance*370);
+  const gain = (slot.blocked ? .69 : 1) * (1.18 / (1 + .048*Math.max(0,distance-2)));
+  if (start) {
+    slot.filter.frequency.setValueAtTime(cutoff, now);
+    slot.level.gain.setValueAtTime(gain, now);
+  } else {
+    slot.filter.frequency.setTargetAtTime(cutoff,now,.032);
+    slot.level.gain.setTargetAtTime(gain,now,.022);
+    // Radial velocity changes pitch. A head turn alone must never bend a note.
+    const elapsed = now - slot.time;
+    if (elapsed > .001 && elapsed < .15 && slot.follow) {
+      const speed = clamp((distance-slot.distance)/elapsed,-36,36);
+      const cents = 1200*Math.log2(343/(343+speed));
+      for (const pitch of slot.pitches) pitch.setTargetAtTime(cents,now,.023);
+    }
+  }
+  slot.distance = distance;
+  slot.time = now;
+}
+
+// Allocate per event, not per oscillator. Reuse up to 12 binaural paths and
+// eight cheaper overflow paths. At capacity an event still plays in stereo.
+function worldSound(effect, x, y, z, follow = null, ...args) {
+  if (cfg.spatial === ORIGINAL || !mixer || _muted || !cfg.volume) return effect(...args);
+  const now = _audio.currentTime;
+  let slot = spatialSlots.find(s => s.until <= now);
+  if (!slot && spatialSlots.length < SPATIAL_LIMIT) {
+    slot = makeSlot(cfg.spatial === HEADPHONES && spatialSlots.length < BINAURAL_LIMIT);
+    spatialSlots.push(slot);
+  }
+  if (!slot) return effect(...args);
+  slot.position.set(x,y,z);
+  slot.follow = follow;
+  slot.generation = follow?.audioGeneration;
+  slot.pitches.length = 0;
+  inverseView.copy(camera.quaternion).invert();
+  placeSound(slot, now, true);
+  cueSlot = slot;
+  try { effect(...args); } finally { cueSlot = null; }
+}
+
+function enemySound(e, effect, ...args) {
+  const height = e.type === 'drone' || e.type === 'boss' ? e.y : (e.def.y0 + e.def.y1)*.5;
+  worldSound(effect,e.x,height,e.z,e,...args);
+}
+
+function updateSpace() {
+  if (!spatialSlots.length) return;
+  const now = _audio.currentTime;
+  inverseView.copy(camera.quaternion).invert();
+  for (const s of spatialSlots) {
+    if (now >= s.until) continue;
+    const obj = s.follow;
+    if (obj && (!obj.active || obj.audioGeneration !== s.generation)) s.follow = null;
+    if (s.follow) {
+      s.position.x = obj.x;
+      s.position.z = obj.z;
+      if (!obj.def || obj.type === 'boss' || obj.type === 'drone') s.position.y = obj.y;
+    }
+    placeSound(s, now, false);
+  }
+}
+
 function setVolume() {
   if (!mixer) return;
   mixer.master.gain.setTargetAtTime(_muted ? 0 : cfg.volume, _audio.currentTime, .009);
@@ -608,12 +740,17 @@ function voice(shape, f, to, duration, volume, {at = 0, pan = 0, attack = .003, 
   if (hold) g.gain.setValueAtTime(volume, Math.min(peak + hold, end - .005));
   g.gain.exponentialRampToValueAtTime(.00005, end);
   g.gain.linearRampToValueAtTime(0, end + .006);
-  if (pan) {
+  if (cueSlot && !music) {
+    // A layered cue shares one location and room send, including delayed notes.
+    g.connect(cueSlot.filter);
+    cueSlot.until = Math.max(cueSlot.until, end + .035);
+    if (cueSlot.follow && !noisy) cueSlot.pitches.push(src.detune);
+  } else if (pan) {
     const p = a.createStereoPanner();
     p.pan.value = pan;
     g.connect(p).connect(bus.output);
   } else g.connect(bus.output);
-  if (echo) g.connect(bus.send);
+  if (echo && !cueSlot) g.connect(bus.send);
   if (noisy) src.start(t, audioRandom() * Math.max(0, 2 - duration - .01));
   else src.start(t);
   src.stop(end + .008);
@@ -645,14 +782,15 @@ function shatter(power) {
 
 // A continuous, beating fifth follows the moving wall without restarting on each frame.
 let wallTone;
-function wallHum(level) {
+function wallHum(level, pan) {
   if (!mixer) return;
   if (_muted || state !== 'playing' || phase === 'upgrade') level = 0;
   if (!wallTone) {
     if (!level) return;
     const g = _audio.createGain(), filter = _audio.createBiquadFilter();
     g.gain.value = 0;
-    filter.connect(g).connect(mixer.fx.output);
+    const stereo = _audio.createStereoPanner();
+    filter.connect(g).connect(stereo).connect(mixer.fx.output);
     for (const freq of [73.42, 76.42, 110]) {
       const o = _audio.createOscillator();
       o.setPeriodicWave(mixer.waves.reed);
@@ -660,8 +798,9 @@ function wallHum(level) {
       o.connect(filter);
       o.start();
     }
-    wallTone = {g, filter, level:0};
+    wallTone = {g, filter, stereo, level:0};
   }
+  if (level) wallTone.stereo.pan.setTargetAtTime(cfg.spatial === ORIGINAL ? 0 : pan, _audio.currentTime, .04);
   if (level === wallTone.level || (level && Math.abs(level-wallTone.level)<.01)) return;
   wallTone.level = level;
   wallTone.g.gain.setTargetAtTime(.042 * level, _audio.currentTime, .04);
@@ -697,6 +836,10 @@ const SFX = {
   resume: () => motif([24,31],.05,.024,.22),
 
   // Footfalls alternate gently across the stereo field.
+  hover: () => {
+    voice('velvet', 156, 112, .42, .029, {attack:.05, hold:.08});
+    air(1700, 850, .32, .039, {attack:.05});
+  },
   step: k => {
     const pan = k ? .19 : -.19;
     voice('velvet',k ? 96 : 108,58,.105,.04,{pan});
@@ -795,7 +938,7 @@ const SFX = {
   // Urgent cues stay centered. The warning pair resolves one octave higher.
   jumpWarn: () => { duckMusic(.42); motif([26,26],.107,.073,.16); },
   jumpNow: () => { duckMusic(.26); voice('velvet',880,1318,.19,.103,{hold:.042}); },
-  whiz: () => { const pan = audioRandom()<.5 ? -.8 : .8; air(4500,650,.2,.136,{pan}); voice('sine',987,494,.17,.038,{pan}); },
+  whiz: () => { const pan = cueSlot ? 0 : audioRandom()<.5 ? -.8 : .8; air(4500,650,.2,.136,{pan}); voice('sine',987,494,.17,.038,{pan}); },
   spawnMark: big => rise(big?55:220,big?147:659,big?1.8:.45,big ? .07:.021),
   spawnIn: () => { air(4200,710,.146,.075); voice('glass',659,294,.17,.028); },
   crash: () => { impact(.87); air(2450,230,.3,.115); },
@@ -932,6 +1075,7 @@ const SETTINGS = [
   { id: 'fov',        label: 'Field of view',     min: 60, max: 110, step: 5, show: v => `${Math.round(v)}°` },
   { id: 'volume',     label: 'Master volume',     min: 0, max: 1, step: 0.1, show: v => `${Math.round(v * 100)}%` },
   { id: 'music',      label: 'Music volume',      min: 0, max: 1, step: 0.1, show: v => `${Math.round(v * 100)}%` },
+  { id: 'spatial',    label: 'Spatial audio',     options: ['Headphones', 'Speakers', 'Off'] },
   { id: 'shake',      label: 'Screen shake',      min: 0, max: 1, step: 0.25, show: v => `${Math.round(v * 100)}%` },
   { id: 'difficulty', label: 'Difficulty',        options: ['EASY', 'NORMAL', 'HARD'] },
   { id: 'autoReload', label: 'Auto reload',       bool: true },
@@ -940,7 +1084,7 @@ const SETTINGS = [
   { id: 'resolution', label: '3D resolution',     options: ['Dynamic', 'Native', '75% Res'], order: [0, 2, 1] },
   { id: 'fps',        label: 'Show FPS',          bool: true },
 ];
-const cfg = { sens: saved.get('sens', 0.0022) / 0.0022, invert: false, fov: 75, volume: 1, music: 1, shake: 1, difficulty: 1, autoReload: true, bloom: true, resolution: 0, fps: false };
+const cfg = { sens: saved.get('sens', 0.0022) / 0.0022, invert: false, fov: 75, volume: 1, music: 1, spatial: HEADPHONES, shake: 1, difficulty: 1, autoReload: true, bloom: true, resolution: 0, fps: false };
 {
   const s = saved.get('settings', null);
   if (s && typeof s === 'object') for (const d of SETTINGS) {
@@ -1417,7 +1561,7 @@ function build() {
   boltCores.count = boltHalos.count = 0;
   scene.add(boltCores, boltHalos);
   for (let i = 0; i < capacity; i++) {
-    bullets.push({ active: false, x: 0, y: 0, z: 0, lx: 0, ly: 0, lz: 0, vx: 0, vy: 0, vz: 0, life: 0, dmg: 0, r: 0.28, whiz: 99 });
+    bullets.push({ active: false, audioGeneration: 0, x: 0, y: 0, z: 0, lx: 0, ly: 0, lz: 0, vx: 0, vy: 0, vz: 0, life: 0, dmg: 0, r: 0.28, whiz: 99 });
   }
 
   // Player tracers.
@@ -1929,7 +2073,7 @@ function makeEnemy(type, def, edgeMat, ringMat, shell) {
   const body = new THREE.MeshStandardMaterial({ color: tint(def.color), emissive: col(def.color), emissiveIntensity: def.glow * (DARK ? 1 : 0.35), roughness: 0.35, metalness: 0.25, flatShading: true });
   // Every enemy carries every field from birth, in one order and one type each, so all of them share
   // one hidden class: property reads stay fast, and number fields are updated in place, not reallocated.
-  const e = { type, def, group: g, body, active: false, parts: {}, extra: [], base: def.glow * (DARK ? 1 : 0.35),
+  const e = { type, def, group: g, body, active: false, audioGeneration: 0, parts: {}, extra: [], base: def.glow * (DARK ? 1 : 0.35),
     eyeMat: null, laser: null, laserMat: null, shieldMat: null, beam: null, beamFloor: null, beamMat: null, floorMat: null,
     segs: null, tail: null, cages: null, spin: 0, trail: null, trailN: 0, trailHead: 0,
     x: 0.5, z: 0.5, y: 0.5, vx: 0.5, vz: 0.5, hp: 0.5, maxHp: 0.5, t: 0.5, phase: 0.5, flash: 0.5, cool: 0.5, stun: 0.5, pop: 0.5, side: 1, sideT: 0.5,
@@ -2736,7 +2880,7 @@ function shoot() {
     }
     const ex = px + dx * end, ey = eye + dy * end, ez = pz + dz * end;
     tracer(from, ex, ey, ez, color, w?.thick ?? 1);
-    if (left > 0 && end < 80) { burst(ex, ey, ez, color, spread ? 2 : 5, 4, 0.3); if (end < 30 && due('wall', 0.06)) SFX.wallHit(); }
+    if (left > 0 && end < 80) { burst(ex, ey, ez, color, spread ? 2 : 5, 4, 0.3); if (end < 30 && due('wall', 0.06)) worldSound(SFX.wallHit, ex, ey, ez); }
   }
   // Recoil, after the shot: the aim kicks up (less once it has already climbed far) and a little sideways.
   const r = w ?? RIFLE_RECOIL, k = 1 - adsK * 0.4;
@@ -2758,7 +2902,7 @@ function hitShield(e, amount, x, y, z) {
   e.shieldHp -= amount;
   e.shieldFlash = 1;
   burst(x, y, z, e.def.color, 5, 5, 0.3);
-  if (due('shield', 0.04)) SFX.shieldHit();
+  if (due('shield', 0.04)) worldSound(SFX.shieldHit, x, y, z);
   if (e.shieldHp <= 0) breakShield(e);
 }
 function breakShield(e) {
@@ -2766,7 +2910,7 @@ function breakShield(e) {
   e.stun = Math.max(e.stun, 0.6);
   burst(e.x - Math.sin(e.face) * 1.3, 1.5, e.z - Math.cos(e.face) * 1.3, e.def.color, 50, 7, 0.7);
   popup('SHIELD DOWN', e.x, 3, e.z, PALETTE.blue);
-  SFX.shieldBreak();
+  enemySound(e, SFX.shieldBreak);
 }
 
 const _tracerColors = new Map();
@@ -2820,7 +2964,7 @@ function killEnemy(e) {
   const big = e.type === 'brute' || e.def.boss;
   burst(e.x, e.y + (e.type === 'drone' ? 0 : 1), e.z, e.def.color, big ? 80 : 32, big ? 11 : 8, 0.9);
   burst(e.x, e.y + 1, e.z, PALETTE.foreground, big ? 16 : 6, big ? 14 : 10, 0.35);
-  if (big || due('kill', 0.04)) SFX.kill(big);
+  if (big || due('kill', 0.04)) enemySound(e, SFX.kill, big);
   shake = Math.max(shake, cfg.shake * (big ? 0.2 : 0.06));
   if (random() < e.def.drop * DF.heal) dropPickup(e.x, e.z);
   // Ammo drops grow likely as the rifle's supply runs low; none while a cache is the way out.
@@ -2840,7 +2984,7 @@ function killEnemy(e) {
 function bossDown(e) {
   flashT = 1;
   shake = 0.35 * cfg.shake;
-  for (let i = 0; i < 6; i++) setTimeout(() => { burst(e.x + (visualRandom() - 0.5) * 5, 2 + visualRandom() * 4, e.z + (visualRandom() - 0.5) * 5, i % 2 ? PALETTE.yellow : PALETTE.red, 60, 12, 1.1); SFX.boom(); }, i * 140);
+  for (let i = 0; i < 6; i++) setTimeout(() => { burst(e.x + (visualRandom() - 0.5) * 5, 2 + visualRandom() * 4, e.z + (visualRandom() - 0.5) * 5, i % 2 ? PALETTE.yellow : PALETTE.red, 60, 12, 1.1); worldSound(SFX.boom, e.x, 2, e.z); }, i * 140);
   purging = true;
   for (const other of [...enemies]) killEnemy(other);
   purging = false;
@@ -2939,7 +3083,7 @@ function updateDirector(dt) {
       const e = activate(m.type, m.x, m.z, m.opts);
       if (e) {
         burst(m.x, 1.2, m.z, TYPES[m.type].color, 30, 7, 0.6);
-        if (due('spawn', 0.05)) SFX.spawnIn();
+        if (due('spawn', 0.05)) worldSound(SFX.spawnIn, m.x, 1.2, m.z);
       }
     }
   }
@@ -2983,7 +3127,7 @@ function beginSpawn(type, near, opts = null) {
   m.group.position.set(spot.x, 0, spot.z);
   m.group.scale.setScalar(big ? 3 : type === 'brute' ? 1.6 : 1);
   m.group.visible = true;
-  if (big || due('mark', 0.08)) SFX.spawnMark(big);
+  if (big || due('mark', 0.08)) worldSound(SFX.spawnMark, spot.x, 1.2, spot.z, null, big);
 }
 
 function activate(type, x, z, opts) {
@@ -2993,6 +3137,7 @@ function activate(type, x, z, opts) {
   // A boss is sized to the player's firepower, so it is a fight however the upgrades went.
   const power = (stats.damage / 12) * (0.12 / stats.fireInterval) * stats.bolts * (1 + stats.crit * 2) / 1.1;
   const hpScale = e.def.boss ? (1 + 0.3 * (Math.floor(n / 5) - 1)) * Math.max(1, power) : 1 + 0.12 * (n - 1);
+  e.audioGeneration++;
   Object.assign(e, {
     active: true, x, z, y: 0, vx: 0, vz: 0, hp: e.def.hp * hpScale * (e.def.boss ? DF.boss : DF.hp), maxHp: e.def.hp * hpScale * (e.def.boss ? DF.boss : DF.hp), t: 0, phase: random() * 6.28,
     flash: 0, cool: 0, stun: opts?.stun ?? 0, pop: 1, side: random() < 0.5 ? 1 : -1, sideT: 2 + random() * 2,
@@ -3020,6 +3165,7 @@ function fireBullet(x, y, z, dx, dy, dz, speed, dmg, size = 1) {
   const b = bullets.find(b => !b.active);
   if (!b) return;
   const l = hyp(dx, dy, dz) || 1;
+  b.audioGeneration++;
   Object.assign(b, { active: true, x, y, z, lx: x, ly: y, lz: z, vx: dx / l * speed, vy: dy / l * speed, vz: dz / l * speed, life: 6, dmg, r: 0.28 * size, whiz: 99 });
 }
 
@@ -3051,7 +3197,7 @@ function updateEnemies(dt) {
     if (e.type === 'boss') { _tmp.x = clamp(_tmp.x, -14, 14); _tmp.z = clamp(_tmp.z, -14, 14); }
     else if (e.mode === 'rush') { const m = HALF - e.def.r; _tmp.x = clamp(_tmp.x, -m, m); _tmp.z = clamp(_tmp.z, -m, m); }   // a rush goes over cover to a clear spot
     else if (pushOut(_tmp, e.def.r, e.type === 'drone' ? 2 : 0) && e.type === 'charger' && e.mode === 'dash') {
-      e.mode = 'recover'; e.modeT = 0; e.stun = 0.4; SFX.crash(); shake = Math.max(shake, cfg.shake * (0.04));
+      e.mode = 'recover'; e.modeT = 0; e.stun = 0.4; enemySound(e, SFX.crash); shake = Math.max(shake, cfg.shake * (0.04));
     }
     e.x = _tmp.x; e.z = _tmp.z;
     // Never inside the player: the camera would be inside it too.
@@ -3117,7 +3263,7 @@ function aiSniper(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
     } else if (!e.locked) { e.locked = true; SFX.sniperLock(); }
     if (e.mode === 'aim' && e.modeT >= AIM) {
       fireBullet(e.x, 3.0, e.z, e.aimX - e.x, e.aimY - 3.0, e.aimZ - e.z, 40 * shotSpeed, 24, 0.9);
-      SFX.sniperFire();
+      enemySound(e, SFX.sniperFire);
       e.mode = 'approach'; e.locked = false; e.fireT = 2.6 + random() * 1.2;
     }
   } else {
@@ -3129,7 +3275,7 @@ function aiSniper(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
     if (e.fireT <= 0) {
       if (sees) {
         e.mode = 'aim'; e.modeT = 0; e.aimX = px; e.aimZ = pz; e.aimY = py + 1.3;
-        SFX.sniperAim(AIM - LOCK);
+        enemySound(e, SFX.sniperAim, AIM - LOCK);
       } else e.fireT = 0.3;
     }
   }
@@ -3148,7 +3294,7 @@ function aiBulwark(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
   if (e.fireT <= 0) {
     if (Math.abs(turn) < 0.7 && lineOfSight(e.x, 2.45, e.z, px, py + 1.3, pz)) {
       fireBullet(e.x - Math.sin(e.face) * 0.6, 2.45, e.z - Math.cos(e.face) * 0.6, dx, py + 1.3 - 2.45, dz, 16 * shotSpeed, 9);
-      SFX.enemyShot(0.75);
+      enemySound(e, SFX.enemyShot, 0.75);
       if (++e.volleys >= 3) { e.volleys = 0; e.fireT = 2.6 + random(); } else e.fireT = 0.17;
     } else e.fireT = 0.25;
   }
@@ -3166,7 +3312,7 @@ function aiThumper(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
     if (left <= speed * dt) {
       e.vx = e.vz = 0; e.x = e.tx; e.z = e.tz;
       e.mode = 'charge'; e.modeT = 0;
-      SFX.thumpCharge(d.boss, T);
+      enemySound(e, SFX.thumpCharge, d.boss, T);
     } else {
       e.vx = tx / left * speed; e.vz = tz / left * speed;
       if (visualRandom() < 0.7) burst(e.x, 0.8 * (d.scale ?? 1), e.z, d.color, d.boss ? 4 : 2, 2, 0.4, 0);
@@ -3179,7 +3325,7 @@ function aiThumper(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
     if (e.modeT >= T) {
       for (let i = 0; i < (enraged ? 2 : 1); i++) shockwave(e.x, e.z, d.ringSpeed * shotSpeed, d.blastDmg, i * 0.45, d.color, d.blastR, d.r);
       burst(e.x, 0.4, e.z, d.color, d.boss ? 80 : 36, d.boss ? 11 : 7, 0.7);
-      SFX.quakeBlast(d.boss);
+      enemySound(e, SFX.quakeBlast, d.boss);
       shake = Math.max(shake, cfg.shake * (d.boss ? 0.3 : 0.12 * Math.max(0.3, 1 - dist / 20)));
       if (d.boss) flashT = Math.max(flashT, 0.3);
       e.charge = 0; e.mode = 'cool'; e.modeT = 0;
@@ -3195,7 +3341,7 @@ function aiTurret(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
   // Warms up, then sweeps its beam round and round; cover blocks it, and so does being in the air.
   e.vx = e.vz = 0;
   e.modeT += dt;
-  if (e.modeT > 1.4 && e.modeT - dt <= 1.4) SFX.turretLive();
+  if (e.modeT > 1.4 && e.modeT - dt <= 1.4) enemySound(e, SFX.turretLive);
   const live = e.modeT > 1.4, sweep = (0.85 + 0.02 * n) * e.beamDir;
   e.beamA += sweep * dt * (live ? 1 : 0.15);
   const sx = Math.sin(e.beamA), sz = Math.cos(e.beamA);
@@ -3226,7 +3372,7 @@ function aiCrawler(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
     e.vx = damp(e.vx, nx * 2, 10, dt); e.vz = damp(e.vz, nz * 2, 10, dt);
     if ((e.bite -= dt) <= 0) {
       e.bite = 0; e.cool = 1.1;
-      SFX.biteSnap();
+      enemySound(e, SFX.biteSnap);
       if (dist < BITE_R && py < 0.7) {
         damagePlayer(14, e.x, e.z);
         e.vx = -nx * 8; e.vz = -nz * 8; e.stun = 0.35;
@@ -3236,7 +3382,7 @@ function aiCrawler(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
   }
   if (dist < BITE_R - 0.3 && e.cool <= 0 && py < 1.2) {
     e.bite = BITE_WIND;
-    SFX.biteHiss();
+    enemySound(e, SFX.biteHiss);
   }
   const sp = e.speed * (1 + e.lunge * 0.45);
   e.vx = Math.sin(e.face) * sp; e.vz = Math.cos(e.face) * sp;
@@ -3244,6 +3390,10 @@ function aiCrawler(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
 const BITE_R = 2.1, BITE_WIND = 0.3;
 function aiDrone(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
   let ax = 0, az = 0;           // where it wants to go, as a velocity
+  // A quiet passing motor makes the otherwise silent drones locatable.
+  if (cfg.spatial !== ORIGINAL && dist < 10 && (e.t + e.phase) % 1 < dt && due('hover', .23)) {
+    enemySound(e, SFX.hover);
+  }
   const wob = Math.sin(e.t * 2.2 + e.phase) * 2.4;
   ax = nx * e.speed - nz * wob; az = nz * e.speed + nx * wob;
   e.vx = damp(e.vx, ax, 3, dt); e.vz = damp(e.vz, az, 3, dt);
@@ -3264,7 +3414,7 @@ function aiGunner(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
         const c = Math.cos(s), si = Math.sin(s), bx = dx * c - dz * si, bz = dx * si + dz * c;
         fireBullet(e.x, 2.0, e.z, bx, py + 1.2 - 2.0, bz, 15 * shotSpeed, 10);
       }
-      SFX.enemyShot(1);
+      enemySound(e, SFX.enemyShot, 1);
       e.fireT = 2.2 + random() * 0.8;
     } else e.fireT = 0.25;
   }
@@ -3278,11 +3428,11 @@ function aiCharger(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
     e.dirX = nx; e.dirZ = nz;
     if (e.modeT > 1.5 && dist < 13 && lineOfSight(e.x, 1, e.z, px, py + 1, pz)) {
       e.mode = 'windup'; e.modeT = 0; e.dirX = nx; e.dirZ = nz;
-      SFX.chargerWind();
+      enemySound(e, SFX.chargerWind);
     }
   } else if (e.mode === 'windup') {
     e.vx = damp(e.vx, 0, 10, dt); e.vz = damp(e.vz, 0, 10, dt);
-    if (e.modeT > 0.75) { e.mode = 'dash'; e.modeT = 0; e.hitPlayer = false; SFX.chargerDash(); }
+    if (e.modeT > 0.75) { e.mode = 'dash'; e.modeT = 0; e.hitPlayer = false; enemySound(e, SFX.chargerDash); }
   } else if (e.mode === 'dash') {
     e.vx = e.dirX * 24; e.vz = e.dirZ * 24;
     if (!e.hitPlayer && dist < e.def.r + PLAYER_R + 0.3 && py < 1.3) {     // it can be jumped
@@ -3308,7 +3458,7 @@ function aiBrute(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
       const a = off + i / count * Math.PI * 2;
       fireBullet(e.x, 1.2, e.z, Math.cos(a), 0, Math.sin(a), 8 * shotSpeed, 12, 1.2);
     }
-    SFX.bruteRing();
+    enemySound(e, SFX.bruteRing);
     e.fireT = 5;
   }
 }
@@ -3336,7 +3486,7 @@ function startRush(e) {
   }
   e.tx = spot.x; e.tz = spot.z;
   e.mode = 'rush'; e.modeT = 0;
-  SFX.rush(d.boss);
+  enemySound(e, SFX.rush, d.boss);
 }
 function clearSpotNear(x0, z0) {
   for (let i = 0; i < 30; i++) {
@@ -3358,7 +3508,7 @@ function updateBoss(e, dt, nx, nz, dist, rate, shotSpeed) {
     if (e.atkCool <= 0) {
       e.attack = BOSS_CYCLE[e.cycle++ % BOSS_CYCLE.length];
       e.atkT = 0; e.tele = 0.7; e.volleys = 0; e.fireT = 0;
-      SFX.bossTele();
+      enemySound(e, SFX.bossTele);
     }
     return;
   }
@@ -3375,7 +3525,7 @@ function updateBoss(e, dt, nx, nz, dist, rate, shotSpeed) {
         const a = e.spiralA + i / arms * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
         fireBullet(e.x + c * 2.6, 1.3, e.z + s * 2.6, c, 0, s, 8.5 * shotSpeed, 12, 1.3);
       }
-      if (Math.floor(e.atkT / 0.085) % 3 === 0) SFX.spiral();
+      if (Math.floor(e.atkT / 0.085) % 3 === 0) enemySound(e, SFX.spiral);
     }
     if (e.atkT > 2.8) endAttack(e, enraged);
   } else if (e.attack === 'fan') {
@@ -3386,7 +3536,7 @@ function updateBoss(e, dt, nx, nz, dist, rate, shotSpeed) {
         const s = (i - (count - 1) / 2) * 0.12, c = Math.cos(s), si = Math.sin(s);
         fireBullet(ex, e.y, ez, dx * c - dz * si, (py + 1.3 - e.y), dx * si + dz * c, 13 * shotSpeed, 12, 1.4);
       }
-      SFX.fan();
+      enemySound(e, SFX.fan);
       if (e.volleys >= 3) endAttack(e, enraged);
     }
   } else if (e.attack === 'wall') {
@@ -3463,7 +3613,7 @@ function updateLaserWalls(dt) {
 }
 function drawLaserWalls(alpha, live) {
   lwTex.offset.y -= live * 1.6;
-  let near = 0;
+  let near = 0, pan = 0;
   for (let i = 0; i < lwalls.length; i++) {
     const w = lwalls[i];
     if (!w.active || !w.group.visible) continue;
@@ -3483,9 +3633,16 @@ function drawLaserWalls(alpha, live) {
     w.sheetMat.opacity = warm ? (Math.sin(time * 38) > 0 ? 0.28 : 0.08) : (DARK ? 0.42 : 0.5) + Math.sin(time * 31) * 0.06;
     w.railMat.opacity = warm ? 0.5 : 1;
     w.postMat.opacity = warm ? 0.6 + Math.sin(time * 20) * 0.3 : 1;
-    if (!warm && state === 'playing') near = Math.max(near, clamp(1 - Math.abs((w.axis ? px : pz) - pos) / 14, 0, 1));
+    if (!warm && state === 'playing') {
+      const delta = pos - (w.axis ? px : pz), proximity = 1 - Math.abs(delta) / 14;
+      if (proximity > near) {
+        near = proximity;
+        // A broad sheet fills both ears as it passes through the listener.
+        pan = .73 * Math.tanh(delta) * (w.axis ? Math.cos(yaw) : -Math.sin(yaw));
+      }
+    }
   }
-  wallHum(near);
+  wallHum(near, pan);
 }
 
 // ---- shockwaves and the jump warning ------------------------------------------------
@@ -3509,7 +3666,7 @@ function updateQuakes(dt) {
     if (!q.active) continue;
     if (q.delay > 0) {
       q.delay -= dt;
-      if (q.delay <= 0) { q.band.visible = true; if (due('quake', 0.1)) SFX.quakeRoll(); }
+      if (q.delay <= 0) { q.band.visible = true; if (due('quake', 0.1)) worldSound(SFX.quakeRoll, q.x, .25, q.z); }
       continue;
     }
     q.r += q.speed * dt;
@@ -3552,7 +3709,7 @@ function updateBullets(dt) {
     const bd = hyp(b.x - px, b.z - pz);
     // A near miss whizzes past: heard once, as it starts to pull away.
     if (b.whiz >= 0) {
-      if (bd > b.whiz && b.whiz < 2.2 && b.y > py && b.y < py + 2.8) { b.whiz = -1; if (due('whiz', 0.12)) SFX.whiz(); }
+      if (bd > b.whiz && b.whiz < 2.2 && b.y > py && b.y < py + 2.8) { b.whiz = -1; if (due('whiz', 0.12)) worldSound(SFX.whiz, b.x, b.y, b.z, b); }
       else b.whiz = bd;
     }
     if (bd < PLAYER_R + b.r && b.y < py + 1.9 + b.r && b.y > py + 0.3 - b.r) {
@@ -3618,7 +3775,7 @@ function updateAmmo(dt) {
       dropAmmo(spot.x, spot.z);
       popup('AMMO DROP', spot.x, 1.8, spot.z, PALETTE.accent);
       burst(spot.x, 1, spot.z, PALETTE.accent, 24, 5, 0.6);
-      SFX.ammoDrop();
+      worldSound(SFX.ammoDrop, spot.x, 1, spot.z);
     }
   } else if (!every) bossAmmoT = 0;
   for (let i = 0; i < ammoDrops.length; i++) {
@@ -3655,7 +3812,7 @@ function dropWeapon(x, z) {
   d.glowMat.color.copy(DARK ? hot(c, 1.4) : col(c));
   d.group.visible = true;
   popup(WEAPONS[kind].name, x, 2.2, z, c);
-  SFX.weaponDrop();
+  worldSound(SFX.weaponDrop, x, 1, z);
 }
 function equip(kind) {
   const w = WEAPONS[kind];
@@ -4067,6 +4224,8 @@ function draw(dt, alpha = 1) {
   }
   if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
 
+  updateSpace();
+
   // The gun, following the eyes with a little sway and kick.
   gun.visible = fp && state !== 'over';
   rig.position.copy(camera.position);
@@ -4390,6 +4549,11 @@ function changeSetting(i, dir) {
   else if (d.order) cfg[d.id] = d.order[(d.order.indexOf(cfg[d.id]) + dir + d.order.length) % d.order.length];
   else if (d.options) cfg[d.id] = (cfg[d.id] + dir + d.options.length) % d.options.length;
   else cfg[d.id] = clamp(Math.round((cfg[d.id] + dir * d.step) / d.step) * d.step, d.min, d.max);
+  if (d.id === 'spatial') {
+    spatialSlots.forEach((slot,i) => {
+      slot.pan.panningModel = cfg.spatial === HEADPHONES && i < BINAURAL_LIMIT ? 'HRTF' : 'equalpower';
+    });
+  }
   if (d.id === 'resolution') resized();
   saveSettings();
   renderSettings();
