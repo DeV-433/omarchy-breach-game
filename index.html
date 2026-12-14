@@ -188,7 +188,7 @@
   .set-val b { flex: 1; text-align: center; color: var(--accent); }
   .set-val button { pointer-events: auto; font: inherit; width: 28px; height: 26px; padding: 0; border-radius: 6px; cursor: pointer; color: var(--foreground); background: color-mix(in srgb, var(--foreground) 10%, transparent); border: 1px solid color-mix(in srgb, var(--foreground) 25%, transparent); }
   #help table { margin: 0; border-spacing: 14px 4px; font-size: 15px; text-align: left; }
-  #weapon-name { font-size: 14px; letter-spacing: 3px; font-weight: bold; margin-bottom: 4px; }
+  #weapon-name { font-size: clamp(11px, 1vw, 14px); letter-spacing: clamp(.5px, .08vw, 1.5px); font-weight: bold; margin-bottom: 4px; }
   #fps { right: 20px; top: 92px; font-size: 13px; display: none; }
   /* Jump warning: bars close in on JUMP as a ground attack nears; at the moment to jump it turns red. */
   #jumpwarn { left: 50%; top: 63%; transform: translateX(-50%); display: none; --jc: var(--yellow); }
@@ -1404,8 +1404,9 @@ function build() {
   for (const [type, def] of Object.entries(TYPES)) {
     edgeMats[type] = new THREE.LineBasicMaterial({ color: DARK ? hot(def.color, 2.2) : mix(def.color, '#000000', 0.25) });
     ringMats[type] = new THREE.MeshBasicMaterial({ color: DARK ? hot(def.color, 2.5) : mix(def.color, '#000000', 0.15) });
+    const shell = enemyShell(type, def);
     pools[type] = [];
-    for (let i = 0; i < def.pool; i++) pools[type].push(makeEnemy(type, def, edgeMats[type], ringMats[type]));
+    for (let i = 0; i < def.pool; i++) pools[type].push(makeEnemy(type, def, edgeMats[type], ringMats[type], shell));
   }
 
   // Spawn markers: a ring on the floor and a beam of light, a second before an enemy arrives.
@@ -1592,6 +1593,53 @@ function build() {
   stRing.position.z = -0.2;
   stormSpin.add(stRing);
   gunMods.storm.add(stormSpin);
+  // Faceted enamel, a luminous medallion and slashed racing stripes.
+  const enamel = mix(PALETTE.accent, PALETTE.foreground, .54);
+  const graphite = mix('#060918', PALETTE.accent, .04);
+  const ice = hot(PALETTE.cyan, 1.6);
+  gun.add(inlays((panel, halo) => {
+    for (const s of [-1,1]) {
+      panel(enamel,s*.061,.049,.018,.046,.095,.43,-s*.45);
+      panel(graphite,s*.077,-.018,.014,.035,.079,.44);
+      panel(graphite,s*.049,.105,-.016,.033,.045,.35,-s*.35);
+      panel(ice,s*.048,.13,-.018,.012,.008,.29);
+      for (let i=0;i<6;i++) {
+        const z = .158 - i*.056;
+        panel(graphite,s*.08,.065,z,.023,.071,.026,-s*.45);
+        panel(i<2 ? ice : enamel,s*.097,-.018,z,.007,.047,.031);
+      }
+      panel(enamel,s*.05,-.052,.245,.032,.057,.024,s*.48);
+      panel(ice,s*.047,.054,.245,.032,.009,.012,-s*.48);
+    }
+    panel(graphite,0,0,.245,.102,.104,.022);
+    halo(enamel,0,0,.258,.042,.009);
+    halo(ice,0,0,.265,.029,.004);
+    panel(ice,0,0,.266,.019,.019,.009,Math.PI/4);
+    for (let i=0;i<7;i++) panel(graphite,0,.161,.16-i*.05,.039,.004,.008);
+  }));
+  for (const [key, group] of Object.entries(gunMods)) {
+    const neon = hot(WEAPONS[key].color, 1.65);
+    group.add(inlays((panel, halo) => {
+      for (const s of [-1,1]) {
+        if (key === 'scatter') {
+          panel(graphite,s*.105,.018,-.08,.074,.16,.34,s*.16);
+          for (let i=0;i<3;i++) panel(neon,s*.11,.062-i*.04,.094,.058,.019,.012,s*.16);
+          panel(neon,s*.095,.104,-.09,.036,.01,.28);
+        } else if (key === 'rail') {
+          panel(graphite,s*.076,.12,-.16,.034,.134,.53,-s*.24);
+          panel(neon,s*.093,.187,-.16,.019,.013,.53);
+          panel(neon,s*.076,.12,.108,.015,.11,.011,-s*.24);
+        } else {
+          for (let i=0;i<4;i++) {
+            const z = .102-i*.096;
+            panel(graphite,s*.088,.067,z,.051,.118,.068,-s*.6);
+            panel(neon,s*.12,.117,z,.036,.018,.057,-s*.6);
+          }
+        }
+      }
+      halo(neon,0,0,.271,.04,.005);
+    }));
+  }
   for (const k in gunMods) { gunMods[k].visible = false; gun.add(gunMods[k]); }
   muzzleFlash = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.15), new THREE.MeshBasicMaterial({ map: dot, color: DARK ? hot(mix(PALETTE.accent, PALETTE.foreground, 0.5), 1.2) : col(PALETTE.accent), transparent: true, depthWrite: false, blending: DARK ? THREE.AdditiveBlending : THREE.NormalBlending }));
   muzzleFlash.position.set(0, 0.015, -0.66);
@@ -1643,7 +1691,7 @@ function build() {
   addEventListener('mouseup', event => { if (event.button === 0) mouseFire = false; if (event.button === 2) adsHeld = false; });
   document.addEventListener('mousemove', event => {
     if (!locked() || state !== 'playing' || phase === 'upgrade') return;
-    const k = cfg.sens * 0.0022 * (1 - adsK * 0.45);      // slower while zoomed, so aim stays steady
+    const k = cfg.sens * 0.00165 * (1 - adsK * 0.45);      // slower while zoomed, so aim stays steady
     yaw -= event.movementX * k;
     pitch = clamp(pitch - event.movementY * k * (cfg.invert ? -1 : 1), -1.3, 1.3);
   });
@@ -1784,7 +1832,116 @@ function dotTexture() {
   return t;
 }
 
-function makeEnemy(type, def, edgeMat, ringMat) {
+// Bake decorative pieces into a single shaded mesh, shared across each pool.
+// Vertex colours keep the luminous inlays and dark facets in the same draw.
+function inlays(paint) {
+  const parts = [];
+  const add = (geo, color, x, y, z, tilt = 0) => {
+    geo.rotateZ(tilt).translate(x, y, z);
+    const n = geo.attributes.normal;
+    const rgb = new THREE.BufferAttribute(new Float32Array(n.count * 3), 3);
+    for (let i = 0; i < n.count; i++) {
+      const light = .78 + .22 * n.getY(i) - .14 * n.getX(i);
+      rgb.setXYZ(i, color.r * light, color.g * light, color.b * light);
+    }
+    geo.setAttribute('color', rgb);
+    parts.push(geo);
+  };
+  const panel = (color,x,y,z,w,h,d,tilt) => add(new THREE.BoxGeometry(w,h,d),color,x,y,z,tilt);
+  const halo = (color,x,y,z,r,t) => add(new THREE.TorusGeometry(r,t,6,24),color,x,y,z);
+  paint(panel, halo);
+  return new THREE.Mesh(mergeGeometries(parts), new THREE.MeshBasicMaterial({vertexColors:true}));
+}
+
+function enemyShell(type, def) {
+  const ink = mix('#080c19', def.color, .045);
+  const alloy = mix(ink, def.color, .32);
+  const neon = DARK ? hot(def.color, 2.2) : col(def.color);
+  const white = mix(def.color, '#ffffff', .78);
+  return inlays((panel, halo) => {
+    const pair = (c,x,y,z,w,h,d,a = 0) => {
+      for (const sign of [-1,1]) panel(c,sign*x,y,z,w,h,d,sign*a);
+    };
+    const visor = (y,z,w) => {
+      panel(ink,0,y,z,w,.26,.16);
+      panel(neon,0,y,z-.086,w*.76,.08,.02);
+      panel(white,0,y,z-.1,w*.3,.045,.014);
+    };
+    switch (type) {
+      case 'drone':
+        pair(ink,.55,.07,0,.22,.82,.37,-.48);
+        pair(neon,.66,.27,-.2,.09,.32,.04,-.48);
+        pair(alloy,.45,-.31,0,.14,.42,.23,.62);
+        visor(0,-.4,.8);
+        break;
+      case 'gunner':
+        pair(ink,.56,1.24,0,.35,.94,.72,.23);
+        pair(alloy,.61,1.52,0,.42,.32,.75,.23);
+        for (let i=0;i<3;i++) pair(neon,.56+i*.032,1.24-i*.15,-.37,.22,.056,.04,.23);
+        halo(ink,0,2,-.1,.36,.09);
+        break;
+      case 'charger':
+        pair(ink,.5,0,0,.26,.83,.84,-.6);
+        pair(neon,.55,.06,-.43,.085,.62,.04,-.6);
+        pair(alloy,.31,-.44,.32,.24,.43,.75,.42);
+        halo(white,0,0,-.54,.17,.035);
+        break;
+      case 'brute':
+        pair(ink,1.04,1.6,0,.61,1.55,1.3,.16);
+        pair(alloy,1.1,2.17,0,.72,.54,1.41,.16);
+        for (let i=0;i<4;i++) pair(neon,1.05,1.77-i*.17,-.67,.44,.07,.05);
+        halo(ink,0,1.6,-1.1,.52,.16);
+        halo(white,0,1.6,-1.23,.4,.045);
+        break;
+      case 'sniper':
+        pair(ink,.42,2.22,0,.17,1.78,.32,-.27);
+        pair(neon,.46,2.36,-.17,.05,1.44,.025,-.27);
+        pair(alloy,.28,1.26,0,.14,1.1,.24,.32);
+        halo(ink,0,3,0,.32,.065);
+        break;
+      case 'crawler':
+        pair(ink,.32,-.045,.29,.14,.18,.65,-.15);
+        pair(neon,.32,-.04,.56,.15,.19,.12);
+        pair(alloy,.43,.04,-.2,.36,.1,.22,.65);
+        break;
+      case 'thumper':
+      case 'thumperBoss':
+        pair(ink,.64,1.36,0,.4,.88,1.28,-.2);
+        pair(alloy,.7,1.61,0,.46,.33,1.34,-.2);
+        for(let i=0;i<3;i++) panel(neon,0,.85-i*.16,-1,.83,.06,.06);
+        halo(ink,0,1.4,-.8,.36,.093);
+        if (def.boss) {
+          pair(ink,.67,1.92,0,.23,1,.36,-.34);
+          pair(neon,.79,2.28,0,.24,.23,.38,-.34);
+          panel(white,0,2,0,.16,.53,.16);
+        }
+        break;
+      case 'turret':
+        pair(ink,.43,.08,0,.22,.45,.84);
+        pair(neon,.43,.16,.43,.12,.18,.04);
+        pair(alloy,.32,.36,0,.22,.28,.39,.3);
+        break;
+      case 'bulwark':
+        pair(ink,.68,1.45,0,.45,1.95,.95);
+        pair(alloy,.68,2.19,0,.53,.54,1);
+        pair(neon,.68,1.27,-.49,.1,1.14,.06);
+        halo(ink,0,2.45,0,.39,.1);
+        break;
+      case 'boss':
+        halo(ink,0,0,-1.86,1.14,.31);
+        halo(neon,0,0,-2.16,1.09,.075);
+        halo(white,0,0,-2.2,.86,.035);
+        for(let i=0;i<12;i++) {
+          const a = i*Math.PI/6, x = -Math.sin(a), y = Math.cos(a);
+          panel(ink,x*2,y*2,-.54,.52,i%2 ? 1 : 1.66,1.32,a);
+          panel(neon,x*2,y*2,-1.22,.17,i%2 ? .53 : 1.22,.06,a);
+        }
+        break;
+    }
+  });
+}
+
+function makeEnemy(type, def, edgeMat, ringMat, shell) {
   const g = new THREE.Group();
   const body = new THREE.MeshStandardMaterial({ color: tint(def.color), emissive: col(def.color), emissiveIntensity: def.glow * (DARK ? 1 : 0.35), roughness: 0.35, metalness: 0.25, flatShading: true });
   // Every enemy carries every field from birth, in one order and one type each, so all of them share
@@ -1904,6 +2061,11 @@ function makeEnemy(type, def, edgeMat, ringMat) {
     e.parts.ring2 = add(new THREE.Mesh(G.bossRing, ringMat));
     e.parts.ring2.scale.setScalar(0.8);
   }
+  // Follow the moving part, including its local rotation and scale.
+  const mount = type === 'crawler' || type === 'turret' ? e.parts.head :
+    type === 'charger' ? e.parts.body : type === 'thumperBoss' ? g.children[0] : g;
+  e.parts.shell = shell.clone();
+  mount.add(e.parts.shell);
   g.visible = false;
   scene.add(g);
   return e;
@@ -3577,8 +3739,13 @@ function drawEnemies(live, alpha) {
     g.position.set(e.lx + (e.x - e.lx) * alpha, e.ly + (e.y - e.ly) * alpha, e.lz + (e.z - e.lz) * alpha);
     e.body.emissiveIntensity = e.base + e.flash * (DARK ? 1 : 2) + (e.charge ?? 0) * 1.5;
     const face = Math.atan2(-(px - e.x), -(pz - e.z));
-    if (e.type === 'drone') { p.core.rotation.y += live * 4; p.cage.rotation.x += live * 1.3; p.cage.rotation.y -= live * 2; }
-    else if (e.type === 'gunner') {
+    if (e.type === 'drone') {
+      p.shell.rotation.y = face;
+      p.shell.rotation.z = .16 * Math.sin(e.t * 5);
+      p.core.rotation.y += live * 4;
+      p.cage.rotation.x += live * 1.3;
+      p.cage.rotation.y -= live * 2;
+    } else if (e.type === 'gunner') {
       g.rotation.y = face;
       g.position.y = Math.sin(e.t * 2 + e.phase) * 0.08;
       p.ring.rotation.z += live * 3;
@@ -3594,6 +3761,7 @@ function drawEnemies(live, alpha) {
       p.edges.rotation.z = p.body.rotation.z;
       g.scale.multiplyScalar(e.mode === 'recover' ? 0.9 : 1);
     } else if (e.type === 'brute') {
+      p.shell.rotation.y = face;
       p.core.rotation.y += live * 0.6; p.core.rotation.x += live * 0.3;
       p.cage.rotation.y -= live * 0.4; p.cage.rotation.z += live * 0.25;
       const swell = 1 + (e.charge ?? 0) * 0.25;
@@ -3672,6 +3840,7 @@ function drawEnemies(live, alpha) {
       e.eyeMat.emissiveIntensity = 0.8 + (e.charge ?? 0) * 4 + e.flash * 2;
     } else {
       g.rotation.y = face;
+      p.shell.rotation.z -= live * .18;
       p.core.rotation.z += live * 0.3;
       p.ring1.rotation.set(Math.PI / 2 + Math.sin(time * 0.7) * 0.4, time * 0.8, 0);
       p.ring2.rotation.set(Math.PI / 2 + Math.cos(time * 0.9) * 0.6, -time * 1.1, 0.4);
