@@ -114,15 +114,66 @@
   .screen button, .screen [data-click] { pointer-events: auto; }
   .screen h1 { margin: 0 0 16px; font-size: 64px; letter-spacing: 4px; color: var(--accent); }
   /* The title: just the name, a line, and the way in, over the arena slowly turning behind. */
-  #title { background: radial-gradient(ellipse 46% 42% at 50% 52%, color-mix(in srgb, var(--background) 78%, transparent), color-mix(in srgb, var(--background) 20%, transparent)); }
-  #title > div { background: none; border: none; padding: 0 16px; }
-  #title h1 { font-size: clamp(64px, 11vw, 128px); letter-spacing: 0.3em; margin: 0 0 6px 0.3em; text-shadow: 0 0 32px color-mix(in srgb, var(--accent) 50%, transparent), 0 0 4px var(--background); }
-  #title p { text-shadow: 0 0 8px var(--background), 0 0 2px var(--background); }
-  #title .tagline { margin-bottom: 52px; font-size: 14px; letter-spacing: 6px; text-transform: uppercase; color: color-mix(in srgb, var(--foreground) 70%, var(--background)); }
-  #title .deploy { font-size: 20px; letter-spacing: 3px; animation: breathe 2.4s ease-in-out infinite; }
-  @keyframes breathe { 50% { opacity: 0.45; } }
-  #title .small { font-size: 14px; letter-spacing: 1px; margin-top: 14px; }
-  #runs-title { margin-top: 18px; border-collapse: separate; border-spacing: 0; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--background) 85%, transparent); }
+  :root {
+    --glass: color-mix(in srgb, var(--background) 87%, transparent);
+    --edge: color-mix(in srgb, var(--accent) 55%, transparent);
+    --ink: color-mix(in srgb, var(--foreground) 90%, var(--accent));
+  }
+  #title {
+    place-items: center start; text-align: left;
+    background: linear-gradient(90deg, var(--background), var(--glass) 32%, transparent 72%),
+      linear-gradient(transparent 60%, var(--glass));
+  }
+  #title > div { background: none; border: none; padding: 0 0 0 7vw; width: 53vw; }
+  #title h1 { margin: 0; width: 100%; transform: skewX(-10deg); color: var(--ink); }
+  #title svg { display: block; width: 100%; filter: drop-shadow(0 5px 0 var(--accent)); }
+  #title .tagline { margin: 3vh 0 8vh; font-size: clamp(11px,1.22vw,20px); letter-spacing: .19em; text-transform: uppercase; }
+  #title .deploy {
+    display: inline-flex; gap: 1.8em; align-items: center; font-size: clamp(15px,1.45vw,24px);
+    background: var(--accent); color: var(--background); padding: .8em 1.6em;
+    text-transform: uppercase; font-weight: bold; letter-spacing: .18em;
+    clip-path: polygon(0 0,100% 0,100% 70%,94% 100%,0 100%);
+    animation: deploy 3s ease-in-out infinite;
+  }
+  #deploy span { border: 1px solid; font-size: .66em; padding: .25em .5em; letter-spacing: .08em; }
+  @keyframes deploy { 50% { background: color-mix(in srgb, var(--accent) 70%, var(--cyan)); } }
+  #title .small { color: var(--foreground); font-size: clamp(12px,1.15vw,17px); margin-top: 12px; }
+  #title-best:empty { display:none; }
+  #title:has(#runs-title:not([hidden])) :is(h1,.tagline) { display:none; }
+  #title:has(#runs-title:not([hidden])) > div { width: auto; }
+  .screen:not(#title) > div, #cards button, #runs-title {
+    border-radius: 0; border: 1px solid var(--edge); border-top: 3px solid var(--accent);
+    background: linear-gradient(140deg, color-mix(in srgb, var(--accent) 10%, var(--background)), var(--glass) 50%);
+    clip-path: polygon(0 0,100% 0,100% calc(100% - 18px),calc(100% - 18px) 100%,0 100%);
+  }
+  #cards button.sel { border-color: var(--accent); background: color-mix(in srgb,var(--accent) 20%,var(--background)); }
+  .screen:not(#title) h1, #banner h2 { font-family: sans-serif; font-weight: 1000; font-style: italic; letter-spacing: .03em; }
+  #banner h2 { color: var(--ink); text-shadow: 0 3px var(--accent), 0 0 20px var(--background); }
+  #banner-sub { display:inline-block; background:var(--glass); padding: 5px 14px; }
+  #hud { font-size: 15px; letter-spacing: 1px; }
+  #hud > div, .bars, #ammo { background: var(--glass); padding: 8px 14px; border-inline-start: 3px solid var(--accent); }
+  #hud > :nth-child(2) { position:absolute; left:50%; transform:translateX(-50%); text-align:center; border:0; border-bottom:2px solid var(--accent); padding-inline: 30px; clip-path:polygon(0 0,100% 0,90% 100%,10% 100%); }
+  #hud #hud-right, #bottom #ammo { border:0; border-right: 3px solid var(--cyan); }
+  #hud .dim, #bottom .dim, #mousehint { color:var(--ink); }
+  #score::before { content:'SCORE'; font-size:11px; letter-spacing: .2em; color:var(--accent); margin-right:12px; }
+  #combo:empty { display:none; }
+  #radar { width:clamp(90px,13vw,156px); height:auto; background:var(--glass); outline:1px solid var(--edge); outline-offset:3px; }
+  .bars { width:min(21vw,270px); gap:5px; font-size:clamp(11px,1vw,15px); }
+  .bars .bar, .bars .bar b, #boss .bar, #boss .bar b { border-radius:0; }
+  .bars .bar { height:8px; }
+  .bars .bar::after { content:''; position:absolute; inset:0; background:repeating-linear-gradient(90deg,transparent 0 calc(10% - 2px),var(--background) calc(10% - 2px) 10%); }
+  @media (max-aspect-ratio: 6/5) {
+    #title > div { width: 80vw; }
+    #title { background: linear-gradient(transparent, var(--glass) 46%); }
+    #title h1 { margin-top: 12vh; }
+    #hud, #bottom { zoom: .74; }
+  }
+  @media (max-height:700px) {
+    #title .tagline { margin-bottom:4vh; }
+    #title:has(#runs-title:not([hidden])) > div, #over > div { zoom:.76; }
+    #bottom, #hud { zoom:.85; }
+  }
+  #runs-title { margin-top: 18px; border-collapse: separate; border-spacing: 0; padding: 8px 10px; }
   .screen p { margin: 8px 0; font-size: 18px; }
   .key { color: var(--accent); }
   .dim { color: color-mix(in srgb, var(--foreground) 55%, var(--background)); }
@@ -211,9 +262,20 @@
 </div></div>
 
 <div id="title" class="screen show"><div>
-  <h1>BREACH</h1>
+  <h1 aria-label="Breach">
+    <svg viewBox="0 0 470 96" fill="currentColor" fill-rule="evenodd" aria-hidden="true">
+      <path d="M0 4H59L71 16V39L63 47L71 55V80L59 92H0ZM22 23V39H49V23ZM22 56V73H49V56Z"/>
+      <path d="M79 4H138L150 16V50L138 61L155 92H130L114 62H101V92H79ZM101 23V43H128V23Z"/>
+      <path d="M160 4H225V23H182V38H219V56H182V73H225V92H160Z"/>
+      <path d="M229 92L252 4H291L313 92H290L286 75H256L252 92ZM260 56H282L274 23H268Z"/>
+      <path d="M317 16L329 4H376L388 16V35H366V24H339V72H366V61H388V80L376 92H329L317 80Z"/>
+      <path d="M397 4H419V37H447V4H469V92H447V57H419V92H397Z"/>
+      <path fill="var(--background)" d="M212 66L335 30L212 76Z"/>
+      <path fill="var(--cyan)" d="M177 81L363 22L207 78Z"/>
+    </svg>
+  </h1>
   <p class="tagline">Break the grid · Topple its bosses</p>
-  <p class="deploy" id="deploy">Click or press <span class="key">Space</span> to deploy</p>
+  <p class="deploy" id="deploy">Deploy <span>Space</span></p>
   <p class="small" id="resume-line" hidden><span id="resume-info"></span> · <span class="key">N</span> new run</p>
   <p class="small" id="title-best"></p>
   <table class="runs" id="runs-title" hidden></table>
@@ -980,7 +1042,175 @@ let novaRing, novaShell, novaT = 0, novaX = 0, novaZ = 0;
 let radar, rctx, ui = {};
 const _v = new THREE.Vector3(), _e = new THREE.Euler(0, 0, 0, 'YXZ'), _tmp = { x: 0, z: 0 };
 
+// Paint the district once at startup. All surfaces use the current desktop palette.
+function surface(w, h, paint, repeat = 1) {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  paint(canvas.getContext('2d'), w, h);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(repeat, repeat);
+  texture.anisotropy = 4;
+  return texture;
+}
+
+function district() {
+  const p = PALETTE;
+  const blend = (a, b, factor) => mix(a, b, factor).getStyle();
+  const sky = surface(16, 512, (c, w, h) => {
+    const g = c.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, p.background);
+    g.addColorStop(.32, blend(p.background, p.accent, DARK ? .06 : .14));
+    g.addColorStop(.44, blend(p.background, p.magenta, DARK ? .24 : .32));
+    g.addColorStop(.5, blend(p.background, p.orange, .54));
+    g.addColorStop(1, p.background);
+    c.fillStyle = g;
+    c.fillRect(0, 0, w, h);
+  });
+  scene.add(new THREE.Mesh(new THREE.SphereGeometry(300, 48, 32),
+    new THREE.MeshBasicMaterial({map:sky, side:THREE.BackSide, fog:false, depthWrite:false})));
+
+  // A slatted sunset behind the buildings. Thin broken orbits mark its silhouette.
+  const solar = surface(1024, 1024, c => {
+    c.translate(512,512);
+    const glow = c.createRadialGradient(0,0,200,0,0,510);
+    glow.addColorStop(0,p.orange);
+    glow.addColorStop(1,p.magenta+'00');
+    c.globalAlpha = .5;
+    c.fillStyle = glow;
+    c.fillRect(-512,-512,1024,1024);
+    c.globalAlpha = .85;
+    c.strokeStyle = p.yellow;
+    c.lineWidth = 2;
+    for (let i=0;i<12;i++) {
+      c.beginPath();
+      c.arc(0,0, i%2 ? 296 : 310, i*Math.PI/6, (i+.94)*Math.PI/6);
+      c.stroke();
+    }
+    c.globalAlpha = 1;
+    c.beginPath();
+    c.arc(0,0,272,0,Math.PI*2);
+    c.clip();
+    const g = c.createLinearGradient(0,-272,0,272);
+    g.addColorStop(0, DARK ? blend(p.yellow,'#ffffff',.46) : p.yellow);
+    g.addColorStop(.44,p.orange);
+    g.addColorStop(.75,p.red);
+    g.addColorStop(1,p.magenta);
+    c.fillStyle = g;
+    c.fillRect(-275,-275,550,212);
+    for (let y=-63;y<275;y+=28) c.fillRect(-275,y,550,24-(y+63)*.052);
+  });
+  const sunDisc = new THREE.Sprite(new THREE.SpriteMaterial({map:solar, transparent:true, fog:false, depthWrite:false}));
+  sunDisc.position.set(64,48,-134);
+  sunDisc.scale.setScalar(128);
+  scene.add(sunDisc);
+
+  const lights = surface(256,1024,(c,w,h) => {
+    c.fillStyle = blend(p.background,p.muted,DARK ? .18 : .95);
+    c.fillRect(0,0,w,h);
+    for (let y=22;y<h;y+=16) {
+      for (let x=12;x<w-10;x+=15) {
+        if (visualRandom()>.37) continue;
+        c.globalAlpha = .22+visualRandom()*.65;
+        c.fillStyle = y%112===22 ? p.orange : p.cyan;
+        c.fillRect(x,y,10,5);
+      }
+    }
+    c.globalAlpha = 1;
+    c.fillStyle = p.accent;
+    c.fillRect(0,0,4,h);
+    c.fillRect(0,6,w,5);
+    c.fillStyle = p.magenta;
+    c.fillRect(w-18,0,8,h*.35);
+  });
+
+  const deck = surface(512,512,(c,w,h) => {
+    c.fillStyle = p.background;
+    c.fillRect(0,0,w,h);
+    for (let x=0;x<w;x+=256) for (let y=0;y<h;y+=256) {
+      const g = c.createLinearGradient(x,y,x+240,y+240);
+      g.addColorStop(0,blend(p.background,p.accent,DARK ? .06 : .16));
+      g.addColorStop(1,p.background);
+      c.fillStyle = g;
+      c.fillRect(x+4,y+4,248,248);
+      c.fillStyle = p.muted;
+      for (let i=0;i<6;i++) c.fillRect(x+18+i*9,y+18,5,14);
+      c.fillStyle = p.accent;
+      c.fillRect(x+204,y+238,34,3);
+    }
+    c.fillStyle = p.cyan;
+    c.fillRect(232,254,48,4);
+    c.fillRect(254,232,4,48);
+  }, 5.5);
+  const tiles = new THREE.Mesh(new THREE.PlaneGeometry(HALF*2,HALF*2),new THREE.MeshBasicMaterial({map:deck}));
+  tiles.rotation.x = -Math.PI/2;
+  tiles.position.y = .002;
+  scene.add(tiles);
+
+  const plating = surface(512,512,(c,w,h) => {
+    c.fillStyle = blend(p.background,p.muted,DARK ? .52 : .42);
+    c.fillRect(0,0,w,h);
+    c.strokeStyle = p.background;
+    c.lineWidth = 12;
+    c.strokeRect(8,8,496,496);
+    c.beginPath();
+    c.moveTo(10,386); c.lineTo(90,306); c.lineTo(422,306); c.lineTo(502,386);
+    c.stroke();
+    c.fillStyle = p.background;
+    c.fillRect(130,112,252,52);
+    c.fillStyle = p.accent;
+    c.fillRect(148,132,216,12);
+    for(let i=0;i<10;i++) c.fillRect(140+i*24,424,12,34);
+    c.fillStyle = p.cyan;
+    for(const x of [32,460]) for(const y of [32,460]) c.fillRect(x,y,20,20);
+  });
+  // One repeating service bay per span of the arena perimeter.
+  const bay = surface(1024, 512, (c,w,h) => {
+    c.fillStyle = blend(p.background, p.muted, DARK ? .25 : .4);
+    c.fillRect(0,0,w,h);
+    c.fillStyle = blend(p.background, p.accent, DARK ? .08 : .24);
+    c.fillRect(0,20,w,68);
+    c.fillRect(0,400,w,100);
+    c.strokeStyle = p.background;
+    c.lineWidth = 14;
+    c.beginPath();
+    c.moveTo(0,330); c.lineTo(160,330); c.lineTo(250,420);
+    c.lineTo(774,420); c.lineTo(864,330); c.lineTo(w,330);
+    c.stroke();
+    c.fillStyle = p.background;
+    c.fillRect(466,0,92,h);
+    for (const x of [80,650]) {
+      c.fillRect(x,34,294,40);
+      for (let i=0;i<14;i++) c.fillRect(x+i*22,450,12,24);
+    }
+    c.fillStyle = p.cyan;
+    c.shadowBlur = DARK ? 24 : 0;
+    c.shadowColor = p.cyan;
+    c.fillRect(100,48,254,10);
+    c.fillRect(670,48,254,10);
+    c.fillStyle = p.accent;
+    c.fillRect(504,0,16,h);
+    for (const x of [110,914]) {
+      c.save();
+      c.translate(x,200);
+      if (x>512) c.scale(-1,1);
+      for(let i=0;i<3;i++) {
+        c.beginPath();
+        c.moveTo(0,0); c.lineTo(32,0); c.lineTo(72,76); c.lineTo(40,76);
+        c.fill();
+        c.translate(56,0);
+      }
+      c.restore();
+    }
+  });
+  bay.repeat.x = 5;
+  return {lights, plating, bay};
+}
+
 function build() {
+  const { lights, plating, bay } = district();
   const canvas = renderer.domElement;
 
   // Lights for an arena: the sun covers all of it, and its shadows fit the walls.
@@ -1026,8 +1256,7 @@ function build() {
     pylonGeos.push(new THREE.BoxGeometry(2, 11, 2).translate(x * (HALF + 1), 5.5, z * (HALF + 1)));
     trimGeos.push(new THREE.BoxGeometry(2.2, 0.35, 2.2).translate(x * (HALF + 1), 11, z * (HALF + 1)));
   }
-  const wallMesh = new THREE.Mesh(mergeGeometries(wallGeos), wallMat);
-  wallMesh.receiveShadow = true;
+  const wallMesh = new THREE.Mesh(mergeGeometries(wallGeos), new THREE.MeshBasicMaterial({map: bay}));
   const pylonMesh = new THREE.Mesh(mergeGeometries(pylonGeos), wallMat);
   pylonMesh.castShadow = true;
   scene.add(wallMesh, pylonMesh, new THREE.Mesh(mergeGeometries(trimGeos), trimMat));
@@ -1035,7 +1264,7 @@ function build() {
   // Cover: a pool of boxes the layouts place, sharing one box and one outline.
   G.box = new THREE.BoxGeometry(1, 1, 1);
   G.boxEdges = new THREE.EdgesGeometry(G.box);
-  const coverMat = new THREE.MeshStandardMaterial({ color: DARK ? mix(PALETTE.background, PALETTE.muted, 0.7) : mix(PALETTE.background, PALETTE.muted, 0.4), roughness: 0.7, metalness: 0.1 });
+  const coverMat = new THREE.MeshStandardMaterial({map: plating, roughness: .72, emissiveMap: plating, emissive: '#ffffff', emissiveIntensity: .25});
   const coverEdge = new THREE.LineBasicMaterial({ color: DARK ? hot(PALETTE.accent, 2) : mix(PALETTE.accent, '#000000', 0.1) });
   for (let i = 0; i < 28; i++) {
     const m = new THREE.Mesh(G.box, coverMat);
@@ -1049,12 +1278,14 @@ function build() {
   }
 
   // The skyline: monoliths beyond the walls, a halo overhead, stars in a dark theme.
-  const towerMat = new THREE.MeshStandardMaterial({ color: mix(PALETTE.background, PALETTE.muted, DARK ? 0.35 : 0.25), roughness: 0.9 });
-  const towerEdge = new THREE.LineBasicMaterial({ color: DARK ? hot(PALETTE.accent, 0.9) : mix(PALETTE.accent, PALETTE.background, 0.3) });
+  const towerMat = new THREE.MeshBasicMaterial({map: lights, fog: false});
+  const towerEdge = new THREE.LineBasicMaterial({ fog: false, color: DARK ? mix(PALETTE.accent, PALETTE.background, .78) : mix(PALETTE.accent, PALETTE.background, .55) });
   const towerGeos = [], towerEdgeGeos = [], place = new THREE.Matrix4(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
   for (let i = 0; i < 26; i++) {
     const a = i / 26 * Math.PI * 2 + random() * 0.15, r = 46 + random() * 38, h = 14 + random() * 40, w = 3 + random() * 6;
-    place.compose(new THREE.Vector3(Math.sin(a) * r, h / 2, Math.cos(a) * r), turn.setFromAxisAngle(up, random() * Math.PI), new THREE.Vector3(w, h, w));
+    // Step down the roofs on the sunset side of the skyline.
+    const height = Math.abs(a - 2.7) < .36 ? h * .42 : h;
+    place.compose(new THREE.Vector3(Math.sin(a) * r, height / 2, Math.cos(a) * r), turn.setFromAxisAngle(up, random() * Math.PI), new THREE.Vector3(w, height, w));
     towerGeos.push(G.box.clone().applyMatrix4(place));
     towerEdgeGeos.push(G.boxEdges.clone().applyMatrix4(place));
   }
@@ -1476,7 +1707,7 @@ ui.titleBest = () => {
   table.hidden = !runsShown || !runs.length;
   $('runs-hint').hidden = !runs.length;
   // A saved run: Space carries it on, N throws it away and deploys afresh.
-  $('deploy').innerHTML = checkpoint ? 'Click or press <span class="key">Space</span> to resume' : 'Click or press <span class="key">Space</span> to deploy';
+  $('deploy').innerHTML = checkpoint ? 'Resume <span>Space</span>' : 'Deploy <span>Space</span>';
   $('resume-line').hidden = !checkpoint;
   if (checkpoint) $('resume-info').textContent = `Sector ${checkpoint.sector} · ${fmt(checkpoint.score)} points · ${DIFFS[checkpoint.diff].name}`;
 };
@@ -3569,9 +3800,9 @@ function draw(dt, alpha = 1) {
   // The camera: an orbit on the title, the player's eyes in a round, falling when they fall.
   const fp = played || (state !== 'title' && state !== 'help');
   if (!fp) {
-    const a = time * 0.06 + performance.now() * 0.00006;
-    camera.position.set(Math.sin(a) * 19, 8.5, Math.cos(a) * 19);
-    camera.lookAt(0, 0.5, 0);
+    const a = .08 + .14 * Math.sin(time * .17);
+    camera.position.set(Math.sin(a) * 19, 6, Math.cos(a) * 19);
+    camera.lookAt(0, 6, 0);
     bannerT = 0;
     fov = 60;
   } else {
