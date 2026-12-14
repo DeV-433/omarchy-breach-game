@@ -963,9 +963,10 @@ const SETTINGS = [
   { id: 'difficulty', label: 'Difficulty',        options: ['EASY', 'NORMAL', 'HARD'] },
   { id: 'autoReload', label: 'Auto reload',       bool: true },
   { id: 'bloom',      label: 'Bloom glow',        bool: true },
+  { id: 'resolution', label: '3D resolution',     options: ['AUTO', 'NATIVE', '75%'] },
   { id: 'fps',        label: 'Show FPS',          bool: true },
 ];
-const cfg = { sens: saved.get('sens', 0.0022) / 0.0022, invert: false, fov: 75, volume: 1, music: 1, shake: 1, difficulty: 1, autoReload: true, bloom: true, fps: false };
+const cfg = { sens: saved.get('sens', 0.0022) / 0.0022, invert: false, fov: 75, volume: 1, music: 1, shake: 1, difficulty: 1, autoReload: true, bloom: true, resolution: 0, fps: false };
 {
   const s = saved.get('settings', null);
   if (s && typeof s === 'object') for (const d of SETTINGS) {
@@ -1036,6 +1037,8 @@ const lwalls = [];
 let lwTex = null;        // the Warden's laser walls
 const quakes = [];        // shockwave rings rolling across the floor
 let stormSpin;
+const instancePose = new THREE.Matrix4();
+let boltCores, boltHalos, bloomPass;
 let particles, pPos, pCol, pBase, pVel, pLife, pMax, pNext = 0, pAliveT = 0;   // pAliveT: no spark outlives it
 const P_MAX = 1600;
 let novaRing, novaShell, novaT = 0, novaX = 0, novaZ = 0;
@@ -1215,7 +1218,7 @@ function build() {
 
   // Lights for an arena: the sun covers all of it, and its shadows fit the walls.
   sun.position.set(14, 30, 10);
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(1024, 1024);
   Object.assign(sun.shadow.camera, { left: -28, right: 28, top: 28, bottom: -28, near: 1, far: 90 });
   sun.shadow.camera.updateProjectionMatrix();
 
@@ -1430,12 +1433,17 @@ function build() {
   G.bulletHalo = new THREE.SphereGeometry(0.3, 14, 10);
   const bulletMat = new THREE.MeshBasicMaterial({ color: DARK ? hot(mix(PALETTE.red, PALETTE.foreground, 0.55), 1.45) : mix(PALETTE.red, '#000000', 0.35) });
   const bulletHalo = new THREE.MeshBasicMaterial({ color: col(PALETTE.red), transparent: true, opacity: DARK ? 0.32 : 0.55, depthWrite: false, blending: DARK ? THREE.AdditiveBlending : THREE.NormalBlending });
-  for (let i = 0; i < 260; i++) {
-    const m = new THREE.Mesh(G.bullet, bulletMat);
-    m.add(new THREE.Mesh(G.bulletHalo, bulletHalo));
-    m.visible = false;
-    scene.add(m);
-    bullets.push({ active: false, mesh: m, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, dmg: 0, r: 0.28, whiz: 99 });
+  // Both layers share the same transforms. Only active slots reach the GPU.
+  const capacity = 260;
+  boltCores = new THREE.InstancedMesh(G.bullet, bulletMat, capacity);
+  boltHalos = new THREE.InstancedMesh(G.bulletHalo, bulletHalo, capacity);
+  boltCores.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  boltHalos.instanceMatrix = boltCores.instanceMatrix;
+  boltCores.frustumCulled = boltHalos.frustumCulled = false;
+  boltCores.count = boltHalos.count = 0;
+  scene.add(boltCores, boltHalos);
+  for (let i = 0; i < capacity; i++) {
+    bullets.push({ active: false, x: 0, y: 0, z: 0, lx: 0, ly: 0, lz: 0, vx: 0, vy: 0, vz: 0, life: 0, dmg: 0, r: 0.28, whiz: 99 });
   }
 
   // Player tracers.
@@ -1652,7 +1660,8 @@ function build() {
     gunPass.clear = false;
     gunPass.clearDepth = true;
     composer.addPass(gunPass);
-    composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.7, 0.45, 0.72));
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.7, 0.45, 0.72);
+    composer.addPass(bloomPass);
     composer.addPass(new OutputPass());
   }
 
@@ -1948,7 +1957,7 @@ function makeEnemy(type, def, edgeMat, ringMat, shell) {
   // one hidden class: property reads stay fast, and number fields are updated in place, not reallocated.
   const e = { type, def, group: g, body, active: false, parts: {}, extra: [], base: def.glow * (DARK ? 1 : 0.35),
     eyeMat: null, laser: null, laserMat: null, shieldMat: null, beam: null, beamFloor: null, beamMat: null, floorMat: null,
-    segs: null, segMeshes: null, segCages: null, trail: null, trailN: 0, trailHead: 0,
+    segs: null, tail: null, cages: null, spin: 0, trail: null, trailN: 0, trailHead: 0,
     x: 0.5, z: 0.5, y: 0.5, vx: 0.5, vz: 0.5, hp: 0.5, maxHp: 0.5, t: 0.5, phase: 0.5, flash: 0.5, cool: 0.5, stun: 0.5, pop: 0.5, side: 1, sideT: 0.5,
     fireT: 0.5, charge: 0.5, mode: 'approach', modeT: 0.5, dirX: 0.5, dirZ: 0.5, hitPlayer: false, speed: 0.5,
     attack: null, atkT: 0.5, atkCool: 0.5, tele: 0.5, cycle: 0, spiralA: 0.5, volleys: 0, orb: 0.5,
@@ -1989,18 +1998,19 @@ function makeEnemy(type, def, edgeMat, ringMat, shell) {
     e.parts.headEdges = add(new THREE.LineSegments(G.crawlHeadEdges, edgeMat), 0.42);
     e.eyeMat = new THREE.MeshStandardMaterial({ color: col(PALETTE.foreground), emissive: col(def.color), emissiveIntensity: 1 });
     e.parts.eyes = [-0.17, 0.17].map(x => { const m = add(new THREE.Mesh(G.crawlEye, e.eyeMat), 0.62); m.position.set(x, 0.62, 0.1); return m; });
-    e.segs = []; e.segMeshes = []; e.segCages = [];
-    for (let k = 0; k < 9; k++) {
-      const sc = 1 - k * 0.07, m = new THREE.Mesh(G.crawlSeg, body), c = new THREE.LineSegments(G.crawlCage, edgeMat);
-      m.scale.set(sc, sc * 0.75, sc);
-      c.scale.setScalar(sc);
-      m.castShadow = true;
-      m.visible = c.visible = false;
-      scene.add(m, c);
-      e.extra.push(m, c);
-      e.segMeshes.push(m);
-      e.segCages.push(c);
-      e.segs.push({ x: 0, z: 0 });
+    // One instanced body and one wireframe per tail preserve individual hit flashes.
+    e.segs = Array.from({length: 9}, () => ({ x: 0, z: 0 }));
+    e.tail = new THREE.InstancedMesh(G.crawlSeg, body, e.segs.length);
+    e.tail.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    e.tail.castShadow = true;
+    const wires = new THREE.BufferGeometry();
+    const length = G.crawlCage.attributes.position.array.length * e.segs.length;
+    wires.setAttribute('position', new THREE.BufferAttribute(new Float32Array(length), 3).setUsage(THREE.DynamicDrawUsage));
+    e.cages = new THREE.LineSegments(wires, edgeMat);
+    for (const obj of [e.tail, e.cages]) {
+      obj.visible = obj.frustumCulled = false;
+      scene.add(obj);
+      e.extra.push(obj);
     }
     e.trail = Array.from({ length: 64 }, () => ({ x: 0, z: 0 }));
     e.trailN = 0; e.trailHead = 0;
@@ -2206,10 +2216,46 @@ function lineOfSight(x1, y1, z1, x2, y2, z2) {
 }
 
 // ---- rounds and sectors ------------------------------------------------------------
-function resized() {
+// Keep the DOM at full resolution. Change only the 3D buffer, in coarse steps:
+// resizing targets costs a frame, so a single hitch should never trigger it.
+const renderScales = [1, .85, .75, .65];
+let scaleIndex = 0, sampleTime = 0, sampleFrames = 0, fastWindows = 0;
+
+function sizeBuffers() {
+  const ratio = Math.min(devicePixelRatio, 2) * renderScales[scaleIndex];
+  if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
   if (composer) {
-    composer.setPixelRatio(renderer.getPixelRatio());
+    composer.setPixelRatio(ratio);
     composer.setSize(innerWidth, innerHeight);
+    // Bloom is blurred anyway. Keep its intermediate textures smaller.
+    bloomPass.setSize(innerWidth * ratio * .6, innerHeight * ratio * .6);
+  }
+}
+
+function resized() {
+  scaleIndex = cfg.resolution === 2 ? 2 : 0;
+  sampleTime = sampleFrames = fastWindows = 0;
+  sizeBuffers();
+}
+
+function adaptResolution(dt) {
+  if (cfg.resolution !== 0) return;
+  if (state !== 'playing' || phase === 'upgrade' || document.hidden) {
+    sampleFrames = sampleTime = fastWindows = 0;
+    return;
+  }
+  sampleTime += dt;
+  sampleFrames++;
+  if (sampleTime < 2 || sampleFrames < 24) return;
+  const ms = sampleTime * 1000 / sampleFrames;
+  sampleTime = sampleFrames = 0;
+  fastWindows = ms < 14 ? fastWindows + 1 : 0;
+  const previous = scaleIndex;
+  if (ms > 20) scaleIndex = Math.min(scaleIndex + (ms > 32 ? 2 : 1), renderScales.length - 1);
+  else if (fastWindows >= 4) scaleIndex = Math.max(0, scaleIndex - 1);
+  if (previous !== scaleIndex) {
+    fastWindows = 0;
+    sizeBuffers();
   }
 }
 
@@ -2262,7 +2308,7 @@ function clearWorld() {
   cache.active = false; cache.group.visible = false;
   enemies = [];
   for (const m of markers) { m.active = false; m.group.visible = false; }
-  for (const b of bullets) { b.active = false; b.mesh.visible = false; }
+  for (const b of bullets) b.active = false;
   clearQuakes();
   for (const p of pickups) { p.active = false; p.mesh.visible = false; }
   bossRef = null;
@@ -2343,7 +2389,7 @@ function sectorCleared() {
   scavenging = false; emerg = null;
   banner(`SECTOR ${sector} CLEARED`, `+${fmt(gain)}${flawless ? ' · FLAWLESS' : ''}`, 2.6);
   SFX.sectorClear();
-  for (const b of bullets) if (b.active) { b.active = false; b.mesh.visible = false; burst(b.x, b.y, b.z, PALETTE.red, 4, 3, 0.3); }
+  for (const b of bullets) if (b.active) { b.active = false; burst(b.x, b.y, b.z, PALETTE.red, 4, 3, 0.3); }
   clearQuakes();
 }
 
@@ -2826,7 +2872,7 @@ function bossDown(e) {
   purging = false;
   for (const m of markers) { m.active = false; m.group.visible = false; }
   queue = [];
-  for (const b of bullets) if (b.active) { b.active = false; b.mesh.visible = false; }
+  for (const b of bullets) b.active = false;
   clearQuakes();
   for (let i = 0; i < 4; i++) dropPickup(e.x + (random() - 0.5) * 6, e.z + (random() - 0.5) * 6);
   banner(`${e.type === 'boss' ? 'WARDEN' : 'THUMPER'} DESTROYED`, `+${fmt(e.def.points * comboMult() * DF.score)}`, 2);
@@ -2895,7 +2941,7 @@ function fireNova() {
     if (e.type === 'bulwark' && e.shieldHp > 0) breakShield(e);
     damageEnemy(e, stats.novaDmg * k * (e.def.boss ? 0.6 : 1), false, e.x, e.y + 1, e.z);
   }
-  for (const b of bullets) if (b.active && hyp(b.x - px, b.z - pz) < 14) { b.active = false; b.mesh.visible = false; burst(b.x, b.y, b.z, PALETTE.yellow, 3, 3, 0.3); }
+  for (const b of bullets) if (b.active && hyp(b.x - px, b.z - pz) < 14) { b.active = false; burst(b.x, b.y, b.z, PALETTE.yellow, 3, 3, 0.3); }
 }
 
 // ---- the director: waves, telegraphs, spawns -----------------------------------------
@@ -3001,9 +3047,6 @@ function fireBullet(x, y, z, dx, dy, dz, speed, dmg, size = 1) {
   if (!b) return;
   const l = hyp(dx, dy, dz) || 1;
   Object.assign(b, { active: true, x, y, z, lx: x, ly: y, lz: z, vx: dx / l * speed, vy: dy / l * speed, vz: dz / l * speed, life: 6, dmg, r: 0.28 * size, whiz: 99 });
-  b.mesh.scale.setScalar(size);
-  b.mesh.position.set(x, y, z);
-  b.mesh.visible = true;
 }
 
 function updateEnemies(dt) {
@@ -3529,7 +3572,6 @@ function updateBullets(dt) {
     b.life -= dt;
     if (b.life <= 0 || b.y < 0.05 || inBox(b.x, b.y, b.z) || Math.abs(b.x) > HALF || Math.abs(b.z) > HALF) {
       b.active = false;
-      b.mesh.visible = false;
       burst(b.x, Math.max(0.1, b.y), b.z, PALETTE.red, 5, 3, 0.3);
       continue;
     }
@@ -3542,7 +3584,6 @@ function updateBullets(dt) {
     if (bd < PLAYER_R + b.r && b.y < py + 1.9 + b.r && b.y > py + 0.3 - b.r) {
       if (dashT > 0) continue;            // a dash passes straight through
       b.active = false;
-      b.mesh.visible = false;
       damagePlayer(b.dmg, b.x - b.vx, b.z - b.vz);
       if (state !== 'playing') return;
     }
@@ -3792,13 +3833,23 @@ function drawEnemies(live, alpha) {
       e.eyeMat.emissiveIntensity = (warm ? 1.5 + Math.sin(time * 20) : 3.5) + e.flash * 2;
     } else if (e.type === 'crawler') {
       g.rotation.y = e.face;
+      e.spin += live * 2;
+      const cos = Math.cos(e.spin), sin = Math.sin(e.spin);
+      const source = G.crawlCage.attributes.position.array;
+      const wires = e.cages.geometry.attributes.position;
+      let offset = 0;
       for (let k = 0; k < e.segs.length; k++) {
-        const s = e.segs[k], m = e.segMeshes[k], cage = e.segCages[k];
-        m.position.set(s.x, 0.34 + Math.sin(e.t * 9 - k * 0.8) * 0.06, s.z);
-        cage.position.copy(m.position);
-        cage.rotation.y += live * (k % 2 ? 2 : -2);
-        m.visible = cage.visible = true;
+        const s = e.segs[k], scale = 1 - k * .07;
+        const y = .34 + Math.sin(e.t * 9 - k * .8) * .06;
+        e.tail.setMatrixAt(k, instancePose.makeScale(scale, scale * .75, scale).setPosition(s.x, y, s.z));
+        const turn = k % 2 ? sin : -sin;
+        for (let i = 0; i < source.length; i += 3) {
+          const x = source[i] * scale, z = source[i + 2] * scale;
+          wires.setXYZ(offset++, s.x + cos*x + turn*z, y + source[i + 1]*scale, s.z + cos*z - turn*x);
+        }
       }
+      e.tail.visible = e.cages.visible = true;
+      e.tail.instanceMatrix.needsUpdate = wires.needsUpdate = true;
       // Rearing to bite, the head lifts and draws back, then strikes forward.
       const rear = e.bite > 0 ? 1 - e.bite / BITE_WIND : 0, strike = e.bite <= 0 && e.cool > 0.85 ? (e.cool - 0.85) / 0.25 : 0;
       p.head.position.y = p.headEdges.position.y = 0.42 + Math.sin(e.t * 9) * 0.05 + rear * 0.35;
@@ -3875,6 +3926,7 @@ function stepParticles(live) {
 }
 
 function draw(dt, alpha = 1) {
+  adaptResolution(dt);
   const frozen = state === 'paused' || state === 'help' || (state === 'playing' && phase === 'upgrade');
   const live = frozen ? 0 : dt;
   if (state === 'paused') lockLost = false;        // the pause screen already took care of it
@@ -3897,12 +3949,16 @@ function draw(dt, alpha = 1) {
     m.beamMat.opacity = 0.15 + k * 0.5;
   }
 
-  // Bullets glow by pulsing a little.
   const pulse = 1 + Math.sin(time * 20) * 0.08;
+  let count = 0;
   for (const b of bullets) if (b.active) {
-    b.mesh.scale.setScalar(b.r / 0.28 * pulse);
-    b.mesh.position.set(b.lx + (b.x - b.lx) * alpha, b.ly + (b.y - b.ly) * alpha, b.lz + (b.z - b.lz) * alpha);
+    const size = b.r / 0.28 * pulse;
+    instancePose.makeScale(size, size, size).setPosition(
+      b.lx + (b.x - b.lx) * alpha, b.ly + (b.y - b.ly) * alpha, b.lz + (b.z - b.lz) * alpha);
+    boltCores.setMatrixAt(count++, instancePose);
   }
+  boltCores.count = boltHalos.count = count;
+  if (count) boltCores.instanceMatrix.needsUpdate = true;
 
   // Tracers fade quickly.
   for (const t of tracers) {
@@ -3952,6 +4008,7 @@ function draw(dt, alpha = 1) {
 
   drawLaserWalls(alpha, live);
   stepParticles(live);
+  particles.visible = pAliveT > 0;
 
   // Nova.
   if (novaT > 0) {
@@ -4102,7 +4159,7 @@ function draw(dt, alpha = 1) {
   fpsAcc += dt; fpsFrames++;
   if (fpsAcc >= 0.5) { fpsVal = Math.round(fpsFrames / fpsAcc); fpsAcc = 0; fpsFrames = 0; }
   sty(ui.fps, 'display', cfg.fps ? 'block' : 'none');
-  if (cfg.fps) txt(ui.fps, `${fpsVal} FPS`);
+  if (cfg.fps) txt(ui.fps, `${fpsVal} FPS · ${Math.round(renderScales[scaleIndex] * 100)}%`);
 
   // The HUD drifts a few pixels the way the player moves (sideways with a strafe, up with a jump,
   // down with a landing), never off the screen; the warnings and sector details stay put.
@@ -4177,7 +4234,7 @@ function draw(dt, alpha = 1) {
     p.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`;
   }
 
-  drawRadar();
+  if (played && !frozen) drawRadar();
 }
 
 const pct = k => `${(k * 100).toFixed(1)}%`;
@@ -4309,6 +4366,7 @@ function changeSetting(i, dir) {
   if (d.bool) cfg[d.id] = !cfg[d.id];
   else if (d.options) cfg[d.id] = (cfg[d.id] + dir + d.options.length) % d.options.length;
   else cfg[d.id] = clamp(Math.round((cfg[d.id] + dir * d.step) / d.step) * d.step, d.min, d.max);
+  if (d.id === 'resolution') resized();
   saveSettings();
   renderSettings();
   SFX.tick(dir > 0 ? 1 : 0);
@@ -4381,6 +4439,7 @@ for (const line of document.querySelectorAll('.leave')) line.hidden = history.le
 
 // The loop: keys → fixed-step simulation → draw → render. Game rules never run in draw.
 const STEP = 1 / 120, _clock = new THREE.Clock();
+let lastScore = null;
 let _accumulator = 0;
 
 function frame() {
@@ -4418,7 +4477,7 @@ function frame() {
   _clicks.clear();
 
   if (typeof draw === 'function') draw(dt, _accumulator / STEP);
-  $('score').textContent = formatScore(score);
+  if (score !== lastScore) { lastScore = score; txt($('score'), formatScore(score)); }
   shake = Math.max(0, shake - dt);
   const shakeX = (visualRandom() - 0.5) * shake, shakeY = (visualRandom() - 0.5) * shake;
   camera.position.x += shakeX;
