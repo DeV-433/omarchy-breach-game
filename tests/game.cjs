@@ -1,0 +1,130 @@
+// Replace the animation scheduler only in a disposable copy. Run the actual
+// input, fixed-step, WebGL and persistence code with a controlled frame clock.
+const { chromium } = require('playwright-core');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const assert = require('node:assert/strict');
+const root = path.resolve(__dirname, '..');
+
+function harness() {
+  const check = (ok, msg) => { if (!ok) throw Error(msg); };
+  function tick(seconds = 1 / 60) {
+    _clock.getDelta = () => seconds;
+    frame();
+  }
+  function key(code, key = code) {
+    window.dispatchEvent(new KeyboardEvent('keydown', { code, key }));
+    tick();
+    window.dispatchEvent(new KeyboardEvent('keyup', { code, key }));
+  }
+  const steps = n => { for (let i = 0; i < n && state === 'playing'; i++) update(STEP); };
+  window.runChecks = stage => {
+    check(state === 'title', 'expected title');
+    key('Space', ' ');
+    check(state === 'playing', 'start');
+    if (stage === 'reload') {
+      check(best >= 1234, 'saved best');
+      return;
+    }
+    // The physical A key produces P on this simulated layout.
+    key('KeyA', 'P');
+    check(state === 'paused', 'layout-aware pause');
+    const frozen = score;
+    tick(1);
+    check(score === frozen, 'pause');
+    key('Escape');
+    check(state === 'playing', 'resume');
+    const before = runTime;
+    tick(1);
+    check(runTime > before && runTime - before <= 0.10001, 'slow frame clamp');
+    if (stage === 'checkpoint') {
+      score = 420;
+      hp = 37;
+      startSector(5);
+      return;
+    }
+    if (stage === 'restore') {
+      check(sector === 5 && score === 420 && hp === 37, 'sector checkpoint');
+      die();
+      check(!saved.get('state', null), 'cleared checkpoint');
+      return;
+    }
+    key('Space', ' ');
+    check(!grounded, 'jump');
+    const lock = element => {
+      Object.defineProperty(document, 'pointerLockElement', { configurable: true, value: element });
+      document.dispatchEvent(new Event('pointerlockchange'));
+    };
+    lock(null);
+    lock(renderer.domElement);
+    check(!lockLost, 'quick recapture should cancel pending pause');
+    lock(null);
+    lockLostAt -= 100;
+    tick();
+    check(state === 'paused', 'lost pointer lock');
+    key('Escape');
+    for (const [n, type] of [[5, 'boss'], [10, 'thumperBoss']]) {
+      startSector(n);
+      phase = 'fight';
+      startWave(waves);
+      steps(360);
+      check(bossRef?.type === type && bossRef.active, 'boss spawn ' + n);
+    }
+    // Advance a minute of combat without making test results depend on player aim.
+    const poolSizes = Object.values(pools).map(pool => pool.length);
+    for (let second = 0; second < 60; second++) {
+      invuln = 2;
+      steps(120);
+      if (second % 10 === 0) tick();
+    }
+    check(state === 'playing' && Object.values(pools).every((p, i) => p.length === poolSizes[i]), 'combat pools');
+    score = 1234;
+    die();
+    check(state === 'over' && document.querySelector('#over.show'), 'game over');
+    key('Space', ' ');
+    check(state === 'playing' && score === 0, 'restart');
+    tick();
+    const canvas = renderer.domElement;
+    check(canvas.clientWidth === innerWidth && canvas.clientHeight === innerHeight, 'canvas fit');
+    check(!renderer.getContext().isContextLost(), 'WebGL context');
+    return { width: innerWidth, height: innerHeight, geometries: renderer.info.memory.geometries };
+  };
+}
+
+(async () => {
+  const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'vibes-'));
+  let browser;
+  try {
+    const dir = path.join(tmp, 'game');
+    fs.mkdirSync(dir);
+    fs.copyFileSync(process.env.THREE_JS || path.join(root, '../three.min.js'), path.join(tmp, 'three.min.js'));
+    const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+    const file = path.join(dir, 'index.html');
+    fs.writeFileSync(file, html.replace('renderer.setAnimationLoop(frame);', () => '(' + harness + ')();'));
+    browser = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/chromium',
+      args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
+    const errors = [];
+    for (const [width, height, light] of [[1260, 540, false], [420, 720, true]]) {
+      const page = await browser.newPage({ viewport: { width, height } });
+      page.on('pageerror', error => errors.push(error.message));
+      page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
+      const palette = light ? { mode: 'light', background: '#eff1f5', foreground: '#4c4f69', accent: '#1e66f5' } : {};
+      const url = pathToFileURL(file).href + '#palette=' + encodeURIComponent(JSON.stringify(palette));
+      const run = stage => page.evaluate(stage => window.runChecks(stage), stage);
+      await page.goto(url);
+      console.log(await run('round'));
+      await page.reload();
+      await run('reload');
+      await page.reload();
+      await run('checkpoint');
+      await page.reload();
+      await run('restore');
+      await page.close();
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser?.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });
