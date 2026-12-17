@@ -1,4 +1,4 @@
-# Breach v1.0
+# Breach v1.0.1
 
 A neon arena first-person shooter for [Omarchy](https://omarchy.org)'s Game Vibes. Fight sector after sector of a hostile grid, pick an upgrade after each one, and topple a boss every fifth sector: a Warden and the Thumper by turns. It runs endlessly: your score and the furthest sector you reach are saved, along with your best runs, and a run in progress is saved at the start of every sector so you can pick it up later.
 
@@ -50,3 +50,20 @@ Breach then appears in Game Vibes in the app launcher (Super + Space).
 - **Settings.** Mouse sensitivity, invert Y, field of view, volume, music, screen shake, difficulty, auto reload, bloom and an FPS counter that also shows the current 3D render scale.
 - **3D resolution.** Dynamic starts at full resolution and adjusts between 65% and 100% based on sustained frame times. Choose 75% Res for a fixed lower GPU load or Native to keep full detail. Menus and the HUD stay at full resolution.
 - **Difficulty.** Easy, Normal or Hard, set in the settings and locked in when a run starts. Each step changes how hard enemies hit, how tough, fast, numerous and trigger-happy they are, how often repairs and ammo drop, how many spare magazines you start with, how wide the reload windows are, and how much every point is worth: Easy scores ×0.6, Hard ×1.6. Past runs show which mode they were played on.
+
+## Regression tests
+
+Run these commands from the game folder on Omarchy with Chromium, npm and
+Node.js installed. The test uses the shared `../three.min.js` and an isolated
+browser profile. It never reads or changes your saved scores.
+
+```bash
+deps=$(mktemp -d)
+npm install --prefix "$deps" --ignore-scripts --no-save playwright-core@1.56.1
+NODE_PATH="$deps/node_modules" node tests/game.cjs
+```
+
+Set `CHROME` and `THREE_JS` to override the executable and renderer paths.
+CI verifies the renderer checksum and runs the game in ultrawide and portrait
+windows. It exercises keyboard controls, long frames, pause, restart and saved
+scores. Game versions use major.minor.patch in the page metadata.
