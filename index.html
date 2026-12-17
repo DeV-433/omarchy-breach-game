@@ -455,20 +455,25 @@ addEventListener('resize', () => {
 // Keys. isHeld() is what is down now. wasPressed() is what went down since it was last asked: once per
 // frame for the screens, and once per simulation step inside update(), so a press is never lost or doubled.
 const ACTIONS = {
-  left: ['KeyA'], right: ['KeyD'], up: ['ArrowUp', 'KeyW'], down: ['ArrowDown', 'KeyS'],
-  turnLeft: ['ArrowLeft'], turnRight: ['ArrowRight'], dash: ['ShiftLeft', 'ShiftRight'], nova: ['KeyE'], reload: ['KeyR'], fire: ['KeyF', 'Enter'], jump: ['Space'],
+  left: ['a'], right: ['d'], up: ['ArrowUp', 'w'], down: ['ArrowDown', 's'],
+  turnLeft: ['ArrowLeft'], turnRight: ['ArrowRight'], dash: ['ShiftLeft', 'ShiftRight'], nova: ['e'], reload: ['r'], fire: ['f', 'Enter'], jump: ['Space'],
   pick1: ['Digit1'], pick2: ['Digit2'], pick3: ['Digit3'], sensDown: ['BracketLeft'], sensUp: ['BracketRight'],
-  newRun: ['KeyN'], action: ['Space', 'Enter'], pause: ['Escape', 'KeyP'], leave: ['KeyQ'], mute: ['KeyM'], help: ['Slash'],
+  newRun: ['n'], action: ['Space', 'Enter'], pause: ['Escape', 'p'], leave: ['q'], mute: ['m'], help: ['/', '?'],
 };
 const actionKeys = new Set(Object.values(ACTIONS).flat());
-const _held = new Set(), _pressed = new Set(), _stepPressed = new Set();
+const keyBinding = event => {
+  const key = event.key.toLowerCase();
+  return /^[a-z/?]$/.test(key) ? key : event.code;
+};
+const _held = new Map(), _pressed = new Set(), _stepPressed = new Set();
 let _inStep = false;
-const isHeld = action => ACTIONS[action].some(code => _held.has(code));
-const wasPressed = action => ACTIONS[action].some(code => (_inStep ? _stepPressed : _pressed).has(code));
+const isHeld = action => [..._held.values()].some(key => ACTIONS[action].includes(key));
+const wasPressed = action => ACTIONS[action].some(key => (_inStep ? _stepPressed : _pressed).has(key));
 addEventListener('keydown', event => {
-  if (actionKeys.has(event.code)) event.preventDefault();
-  if (!event.repeat) { _pressed.add(event.code); _stepPressed.add(event.code); }
-  _held.add(event.code);
+  const key = (event.repeat && _held.get(event.code)) || keyBinding(event);
+  if (actionKeys.has(key)) event.preventDefault();
+  if (!event.repeat) { _pressed.add(key); _stepPressed.add(key); }
+  _held.set(event.code, key);
   _unlockSound();
 });
 addEventListener('keyup', event => _held.delete(event.code));
@@ -1831,12 +1836,12 @@ function build() {
   });
   // A key is a gesture the browser accepts for capturing the mouse again, for whoever aims with it.
   addEventListener('keydown', event => {
-    if (!wantMouse || locked() || ['Escape', 'KeyP', 'KeyQ', 'KeyM', 'Slash'].includes(event.code)) return;
+    if (!wantMouse || locked() || ['Escape', 'p', 'q', 'm', '/', '?'].includes(keyBinding(event))) return;
     if (state === 'playing' && phase === 'upgrade') {
       const pick = ['Digit1', 'Digit2', 'Digit3'].indexOf(event.code);
       if (upgradeT < .5 || (!ACTIONS.action.includes(event.code) && (pick < 0 || pick >= choices.length))) return;
     }
-    if (state === 'playing' || ((state === 'title' || state === 'over') && ['Space', 'Enter'].includes(event.code)) || (state === 'title' && event.code === 'KeyN' && checkpoint)) lock();
+    if (state === 'playing' || ((state === 'title' || state === 'over') && ['Space', 'Enter'].includes(event.code)) || (state === 'title' && keyBinding(event) === 'n' && checkpoint)) lock();
   });
   ui.cards.addEventListener('mouseover', event => {
     const b = event.target.closest('button');
@@ -1894,13 +1899,13 @@ ui.titleBest = () => {
 };
 // The title screen's own key: R shows or hides past runs (and does not start a round).
 function screenInput(code) {
-  if (code === 'KeyN' && state === 'title' && checkpoint) {
+  if (code === 'n' && state === 'title' && checkpoint) {
     clearCheckpoint();
     ui.titleBest();
     startRound();
     return true;
   }
-  if (code !== 'KeyR' || state !== 'title' || !loadRuns().length) return false;
+  if (code !== 'r' || state !== 'title' || !loadRuns().length) return false;
   runsShown = !runsShown;
   ui.titleBest();
   SFX.tick(runsShown ? 1 : 0);
