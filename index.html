@@ -1122,6 +1122,7 @@ const SETTINGS = [
   { id: 'sens',       label: 'Mouse sensitivity', min: 0.25, max: 3, step: 0.05, show: v => `${v.toFixed(2)}x` },
   { id: 'invert',     label: 'Invert mouse Y',    bool: true },
   { id: 'fov',        label: 'Field of view',     min: 60, max: 110, step: 5, show: v => `${Math.round(v)}°` },
+  { id: 'fovFit',     label: 'FOV scaling',       options: ['Auto', 'Fixed vertical'] },
   { id: 'volume',     label: 'Master volume',     min: 0, max: 1, step: 0.1, show: v => `${Math.round(v * 100)}%` },
   { id: 'music',      label: 'Music volume',      min: 0, max: 1, step: 0.1, show: v => `${Math.round(v * 100)}%` },
   { id: 'spatial',    label: 'Spatial audio',     options: ['Headphones', 'Speakers', 'Off'] },
@@ -1134,7 +1135,7 @@ const SETTINGS = [
   { id: 'oled',       label: 'OLED mode',         bool: true },
   { id: 'fps',        label: 'Show FPS',          bool: true },
 ];
-const cfg = { sens: saved.get('sens', 0.0022) / 0.0022, invert: false, fov: 75, volume: 1, music: 1, spatial: HEADPHONES, shake: 1, difficulty: 1, autoReload: true, bloom: true, oled: DARK, resolution: 1, fps: false };
+const cfg = { sens: saved.get('sens', 0.0022) / 0.0022, invert: false, fov: 75, fovFit: 0, volume: 1, music: 1, spatial: HEADPHONES, shake: 1, difficulty: 1, autoReload: true, bloom: true, oled: DARK, resolution: 1, fps: false };
 {
   const s = saved.get('settings', null);
   if (s && typeof s === 'object') for (const d of SETTINGS) {
@@ -1192,6 +1193,7 @@ function clearCheckpoint() {
 }
 let enemies = [], boxes = [], walls = [];
 let hudX = 0, hudY = 0, hudLX = 0, hudLZ = 0, hudLY = 0, speedT = 0, killT = 0, killCrit = false;
+let gameplayZoom = 1;
 let bannerT = 0, hitT = 0, dmgT = 0, dmgAngle = 0, flashT = 0, muzzleT = 0, roll = 0, fov = 75;
 
 // ---- three.js objects, made once ---------------------------------------------
@@ -2434,9 +2436,10 @@ function sizeBuffers() {
 }
 
 function resized() {
+  gameplayZoom = viewZoom(camera.aspect, cfg.fov, cfg.fovFit);
   // Keep both columns and the upgrade choices visible in tiled windows.
   const style = document.documentElement.style;
-  style.setProperty('--help-scale', Math.min(1, innerWidth/1200, innerHeight/774));
+  style.setProperty('--help-scale', Math.min(1, innerWidth/1200, innerHeight/808));
   // Leave space for all eight columns and a full game-over history.
   style.setProperty('--runs-scale', Math.min(1, innerWidth / (innerWidth <= 700 ? 540 : 720), innerHeight / 680));
   style.setProperty('--card-scale', Math.min(1, innerWidth/740, innerHeight/420));
@@ -4206,6 +4209,22 @@ function stepParticles(live) {
 
 }
 
+// Fit the 16:9 reference frustum without cropping either axis. Three.js
+// already expands horizontally at wide aspects. For narrower windows zoom
+// out vertically, easing toward 135° to limit distortion in very thin panes.
+// Base the correction on the resting lens so ADS and dash keep their ratios.
+function viewZoom(aspect, baseFov, fit) {
+  const reference = 16 / 9;
+  if (fit !== 0 || aspect >= reference) return 1;
+  const halfDegree = Math.PI / 360;
+  const tangent = Math.tan(baseFov * halfDegree);
+  const zoom = aspect / reference;
+  const vertical = Math.atan(tangent / zoom) / halfDegree;
+  if (vertical <= 120) return zoom;
+  const limited = 120 + 15 * Math.tanh((vertical - 120) / 15);
+  return tangent / Math.tan(limited * halfDegree);
+}
+
 function draw(dt, alpha = 1) {
   adaptResolution(dt);
   updateMusic();
@@ -4326,7 +4345,12 @@ function draw(dt, alpha = 1) {
     camera.rotation.set(pitch + recoil * 0.012 - deathT * 0.3, yaw, roll);
     fov = damp(fov, (dashT > 0 && !reducedMotion.matches ? cfg.fov + 13 : cfg.fov) * (1 - adsK * 0.38), 14, dt);    // aiming down sights zooms in
   }
-  if (Math.abs(camera.fov - fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
+  const zoom = fp ? gameplayZoom : 1;
+  if (Math.abs(camera.fov - fov) > 0.01 || camera.zoom !== zoom) {
+    camera.fov = fov;
+    camera.zoom = zoom;
+    camera.updateProjectionMatrix();
+  }
 
   updateSpace();
 
@@ -4432,7 +4456,7 @@ function draw(dt, alpha = 1) {
   const wk = state === 'playing' ? weapon : null;
   for (const k in WEAPONS) cls(ui.crosshair, `w-${k}`, wk === k);
   if (wk) {
-    const pxPerRad = innerHeight / 2 / Math.tan(camera.fov * Math.PI / 360), steady = 1 - adsK * 0.5;
+    const pxPerRad = innerHeight / 2 * camera.projectionMatrix.elements[5], steady = 1 - adsK * 0.5;
     cssVar(ui.crosshair, '--wc', WEAPONS[wk].color);
     if (wk === 'scatter') cssVar(ui.crosshair, '--r', `${Math.round(WEAPONS.scatter.spread * 1.3 * steady * pxPerRad + recoil * 2)}px`);
     if (wk === 'rail') cssVar(ui.crosshair, '--charge', reloading ? '0' : clamp(1 - fireCool / (stats.fireInterval * WEAPONS.rail.rate), 0, 1).toFixed(2));
@@ -4643,6 +4667,7 @@ function drawRadar() {
 function saveSettings() { saved.set('settings', cfg); applySettings(); }
 function displayBackground() { return DARK && cfg.oled ? '#000000' : PALETTE.background; }
 function applySettings() {
+  gameplayZoom = viewZoom(camera.aspect, cfg.fov, cfg.fovFit);
   setVolume();
   document.body.classList.toggle('oled', cfg.oled);
   const black = DARK && cfg.oled;
