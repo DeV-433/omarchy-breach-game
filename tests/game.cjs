@@ -44,6 +44,25 @@ function harness() {
     }
     key('Space', ' ');
     check(state === 'playing', 'start');
+    if (stage === 'round') {
+      check(cfg.fovFit === 0, 'automatic FOV default');
+      for (const aspect of [32/9, 21/9, 16/9, 16/10, 4/3, 1, 9/16, 1/4]) {
+        const zoom = viewZoom(aspect, 75, 0);
+        const vertical = 360 / Math.PI * Math.atan(Math.tan(75 * Math.PI / 360) / zoom);
+        check(viewZoom(aspect, 75, 1) === 1, 'fixed vertical FOV');
+        if (aspect >= 16/9) check(zoom === 1, 'wide horizontal expansion');
+        else if (aspect >= 1) check(Math.abs(aspect / zoom - 16/9) < 1e-6, 'horizontal coverage');
+        else check(vertical > 120 && vertical < 135, 'portrait distortion limit');
+      }
+      check(camera.zoom === viewZoom(camera.aspect, cfg.fov, 0), 'gameplay projection');
+      const fit = SETTINGS.findIndex(d => d.id === 'fovFit');
+      changeSetting(fit, 1);
+      draw(0);
+      check(camera.zoom === 1, 'live fixed FOV');
+      changeSetting(fit, -1);
+      draw(0);
+      check(camera.zoom === gameplayZoom, 'live automatic FOV');
+    }
     if (stage === 'round' || stage === 'reload') {
       const native = stage === 'round';
       check(cfg.resolution === (native ? 1 : 0), 'Native default or saved Dynamic choice');
