@@ -24,6 +24,8 @@ function harness() {
     if (stage === 'round' || stage === 'reload') {
       check(cfg.oled === (stage === 'round' ? DARK : !DARK), 'OLED default or saved preference');
       key('Slash', '?');
+      const arrows = [...document.querySelectorAll('.set-val')].map(el => el.getBoundingClientRect().left);
+      check(Math.max(...arrows) - Math.min(...arrows) < 1, 'settings arrow alignment');
       const row = $('settings').children[SETTINGS.findIndex(d => d.id === 'oled')];
       for (const enabled of [true, false]) {
         if (cfg.oled !== enabled) row.click();
@@ -51,6 +53,9 @@ function harness() {
       check(renderer.domElement.width === Math.floor(innerWidth * ratio), '3D buffer width');
       if (composer) check(composer.readBuffer.width === innerWidth * ratio, 'HDR buffer width');
     }
+    const rect = id => $(id).getBoundingClientRect();
+    const separate = (a, b) => a.right <= b.left || a.bottom <= b.top || b.bottom <= a.top;
+    check(separate(rect('hud-left'), rect('mission')) && separate(rect('mission'), rect('hud-right')), 'HUD overlap');
     const shift = cfg.oled && !reducedMotion.matches;
     check(getComputedStyle($('hud')).animationName === (shift ? 'hudShift' : 'none'), 'HUD motion');
     check(getComputedStyle($('crosshair')).translate === 'none', 'fixed aim');
