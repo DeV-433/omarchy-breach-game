@@ -1112,7 +1112,7 @@ const SETTINGS = [
   { id: 'oled',       label: 'OLED mode',         bool: true },
   { id: 'fps',        label: 'Show FPS',          bool: true },
 ];
-const cfg = { sens: saved.get('sens', 0.0022) / 0.0022, invert: false, fov: 75, volume: 1, music: 1, spatial: HEADPHONES, shake: 1, difficulty: 1, autoReload: true, bloom: true, oled: DARK, resolution: 0, fps: false };
+const cfg = { sens: saved.get('sens', 0.0022) / 0.0022, invert: false, fov: 75, volume: 1, music: 1, spatial: HEADPHONES, shake: 1, difficulty: 1, autoReload: true, bloom: true, oled: DARK, resolution: 1, fps: false };
 {
   const s = saved.get('settings', null);
   if (s && typeof s === 'object') for (const d of SETTINGS) {
@@ -1831,7 +1831,9 @@ function build() {
     composer.addPass(gunPass);
     bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.7, 0.45, 0.72);
     composer.addPass(bloomPass);
-    composer.addPass(new OutputPass());
+    const output = new OutputPass();
+    optimizeBloom(bloomPass, output);
+    composer.addPass(output);
   }
 
   // The HUD's live parts.
@@ -1920,6 +1922,9 @@ function build() {
   // without this, the first shots, drops and enemies each stalled a frame while theirs compiled.
   if (composer) composer.render();
   for (const o of hidden) o.visible = false;
+  // The arena root stays at identity. Update visible branches ourselves so
+  // inactive pools don't recompute world transforms for every child.
+  scene.matrixWorldAutoUpdate = false;
 }
 
 let runsShown = false;
@@ -4670,7 +4675,31 @@ function helpInput() {
   return false;
 }
 
+// three.js r180 adds bloom into the HDR scene, then reads it back for sRGB
+// output. Combine those operations before tone mapping. Keep the stock passes
+// if Game Vibes supplies a different shader or target layout.
+function optimizeBloom(bloom, output) {
+  const sample = 'gl_FragColor = texture2D( tDiffuse, vUv );';
+  const shader = output.material.fragmentShader;
+  const glow = bloom.renderTargetsHorizontal?.[0];
+  if (THREE.REVISION !== '180' || !glow || !bloom.blendMaterial ||
+      !shader.includes(sample) || !shader.includes('void main()')) return;
+
+  // Match AdditiveBlending's SRC_ALPHA, ONE in linear space.
+  output.uniforms.glowMap = { value: glow.texture };
+  output.material.fragmentShader = shader.replace(sample, sample + `
+      vec4 glow = texture2D( glowMap, vUv );
+      gl_FragColor.rgb += glow.rgb * glow.a;`)
+    .replace('void main()', 'uniform sampler2D glowMap;\nvoid main()');
+  bloom.blendMaterial.visible = false;
+  // All blur passes draw one fullscreen triangle with no occluders.
+  for (const target of [bloom.renderTargetBright, ...bloom.renderTargetsHorizontal, ...bloom.renderTargetsVertical]) {
+    target.depthBuffer = false;
+  }
+}
+
 function render() {
+  for (const branch of scene.children) if (branch.visible) branch.updateMatrixWorld();
   if (composer && cfg.bloom) { composer.render(); return; }
   renderer.autoClear = true;
   renderer.render(scene, camera);
