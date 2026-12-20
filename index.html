@@ -218,18 +218,25 @@
   .screen p { margin: 8px 0; font-size: 18px; }
   .key { color: var(--accent); }
   .dim { color: color-mix(in srgb, var(--foreground) 55%, var(--background)); }
-  #help > div { width: 1120px; padding: 18px 24px; zoom: var(--help-scale, 1); }
+  #help > div { width: 500px; padding: 18px 22px; zoom: var(--help-scale, 1); }
   #upgrade > div { zoom: var(--card-scale, 1); }
   body:has(.screen.show) #upgrade { visibility: hidden; }
-  #help h1 { font-size: 44px; margin-bottom: 10px; }
-  #help h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: 4px; font-weight: normal; color: color-mix(in srgb, var(--foreground) 55%, var(--background)); }
-  .help-cols { display: grid; grid-template-columns: 420px 1fr; gap: 30px; align-items: start; text-align: left; }
-  .set-row { pointer-events: auto; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 10px; border-radius: 8px; font-size: 16px; border: 1px solid transparent; cursor: pointer; }
+  #help h1 { font-size: 32px; margin-bottom: 12px; }
+  #help-tabs { display: flex; gap: 4px; margin-bottom: 14px; }
+  #help-tabs button { flex: 1; background: none; font: bold 16px ui-monospace, monospace; color: var(--ink);
+    padding: 9px 0; border: 0; border-bottom: 2px solid var(--edge); cursor: pointer; }
+  #help-tabs button[aria-pressed=true] { color: var(--accent); border-color: currentColor; background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  #help [hidden] { display: none; }
+  #settings { display: flex; flex-direction: column; min-height: 240px; }
+  #help p { font-size: 14px; line-height: 1.45; margin: 12px 0 0; color: var(--ink); }
+  #help #setting-hint { min-height: 3em; text-align: left; padding: 10px; background: var(--glass); border-left: 2px solid var(--accent); font-size: 16px; }
+  #help table { width: 100%; border-spacing: 8px 3px; font-size: 15px; text-align: left; }
+  #help td:first-child { white-space: nowrap; }
+  .set-row { pointer-events: auto; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; font-size: 16px; border: 1px solid transparent; cursor: pointer; }
   .set-row.sel { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
   .set-val { display: flex; align-items: center; gap: 8px; flex: 0 0 222px; }
   .set-val b { white-space: nowrap; flex: 1; text-align: center; color: var(--accent); }
   .set-val button { pointer-events: auto; font: inherit; width: 28px; height: 26px; padding: 0; border-radius: 6px; cursor: pointer; color: var(--foreground); background: color-mix(in srgb, var(--foreground) 10%, transparent); border: 1px solid color-mix(in srgb, var(--foreground) 25%, transparent); }
-  #help table { margin: 0; border-spacing: 14px 4px; font-size: 15px; text-align: left; }
   /* Jump warning: bars close in on JUMP as a ground attack nears; at the moment to jump it turns red. */
   #jumpwarn { left: 50%; top: 63%; transform: translateX(-50%); display: none; --jc: var(--yellow); }
   #jumpwarn.now { --jc: var(--red); }
@@ -365,27 +372,33 @@
 
 <div id="help" class="screen"><div>
   <h1>SETTINGS</h1>
-  <div class="help-cols">
-    <div><h3>OPTIONS</h3><div id="settings"></div></div>
-    <div><h3>CONTROLS</h3><table>
-      <tr><td class="key">W A S D</td><td>Move and strafe</td></tr>
-      <tr><td class="key">Mouse</td><td>Aim (click the game to capture it)</td></tr>
-      <tr><td class="key">← → / ↑ ↓</td><td>Turn / move, for keyboard-only play</td></tr>
-      <tr><td class="key">Click / F</td><td>Fire (hold)</td></tr>
-      <tr><td class="key">Space</td><td>Jump: onto low cover, over rings and crawlers' bites</td></tr>
-      <tr><td class="key">R</td><td>Reload; R again in the zone for a perfect one</td></tr>
-      <tr><td class="key">Shift</td><td>Dash, untouchable while dashing</td></tr>
-      <tr><td class="key">Right click</td><td>Aim down sights (hold): zoom, steadier aim</td></tr>
-      <tr><td class="key">E</td><td>Nova blast, charged by kills</td></tr>
-      <tr><td class="key">1 2 3</td><td>Pick an upgrade after a sector</td></tr>
-      <tr><td class="key">N</td><td>On the title: drop a saved run, start a new one</td></tr>
-      <tr><td class="key">[ ]</td><td>Mouse sensitivity</td></tr>
-      <tr><td class="key">Esc / P</td><td>Pause, resume, back to all games</td></tr>
-      <tr><td class="key">M</td><td>Sound on or off</td></tr>
-    </table></div>
+  <div id="help-tabs">
+    <button>Gameplay</button><button>Display</button><button>Audio</button><button>Controls</button>
   </div>
-  <p class="dim">Enemies may drop weapon mods (Scatter, Railgun, Storm) that last until the sector ends; Scatter loads shell by shell (fire to stop). Ammo is limited: enemies drop more when you run low. Land a jump on enemies to stomp them. When JUMP flashes, a shockwave or a turret's beam is about to sweep the floor: jump it, or dash through it.</p>
-  <p class="dim"><span class="key">↑ ↓</span> choose · <span class="key">← →</span> change · <span class="key">Esc</span> or <span class="key">?</span> to close</p>
+  <div id="options">
+    <div id="settings"></div>
+    <p id="setting-hint" aria-live="polite"></p>
+  </div>
+  <div id="controls" hidden>
+    <table>
+      <tr><td class="key">W A S D</td><td>Move and strafe</td></tr>
+      <tr><td class="key">Mouse</td><td>Click to capture, then aim</td></tr>
+      <tr><td class="key">← → / ↑ ↓</td><td>Turn / move without a mouse</td></tr>
+      <tr><td class="key">Click / F</td><td>Hold to fire</td></tr>
+      <tr><td class="key">Right click</td><td>Hold to zoom and steady your aim</td></tr>
+      <tr><td class="key">Space</td><td>Jump or stomp an enemy</td></tr>
+      <tr><td class="key">Shift</td><td>Dash through attacks</td></tr>
+      <tr><td class="key">R</td><td>Reload. Tap again in the bright zone for a perfect reload.</td></tr>
+      <tr><td class="key">E</td><td>Nova blast, charged by kills</td></tr>
+      <tr><td class="key">1 2 3</td><td>Choose an upgrade</td></tr>
+      <tr><td class="key">N</td><td>Discard saved run on title screen</td></tr>
+      <tr><td class="key">[ ]</td><td>Adjust mouse sensitivity</td></tr>
+      <tr><td class="key">M</td><td>Mute or unmute</td></tr>
+      <tr><td class="key">Esc / P</td><td>Pause or resume</td></tr>
+      <tr><td class="key">Q</td><td>Leave while paused</td></tr>
+    </table>
+  </div>
+  <p><span class="key">Tab</span> switch<span id="adjust-keys"> · <span class="key">↑ ↓</span> select · <span class="key">← →</span> change</span> · <span class="key">Esc</span> close</p>
 </div></div>
 
 <script type="module">
@@ -512,6 +525,11 @@ let _inStep = false;
 const isHeld = action => [..._held.values()].some(key => ACTIONS[action].includes(key));
 const wasPressed = action => ACTIONS[action].some(key => (_inStep ? _stepPressed : _pressed).has(key));
 addEventListener('keydown', event => {
+  if (state === 'help' && event.code === 'Tab') {
+    event.preventDefault();
+    if (!event.repeat) selectSection(section + (event.shiftKey ? -1 : 1));
+    return;
+  }
   const key = (event.repeat && _held.get(event.code)) || keyBinding(event);
   if (actionKeys.has(key)) event.preventDefault();
   if (!event.repeat) { _pressed.add(key); _stepPressed.add(key); }
@@ -1120,7 +1138,7 @@ const reloadTime = () => stats.reload * (weapon ? WEAPONS[weapon].reload : 1);
 // Settings, on the ? screen, kept between sessions.
 const SETTINGS = [
   { id: 'sens',       label: 'Mouse sensitivity', min: 0.25, max: 3, step: 0.05, show: v => `${v.toFixed(2)}x` },
-  { id: 'invert',     label: 'Invert mouse Y',    bool: true },
+  { id: 'invert',     label: 'Invert Y axis' ,    bool: true },
   { id: 'fov',        label: 'Field of view',     min: 60, max: 110, step: 5, show: v => `${Math.round(v)}°` },
   { id: 'fovFit',     label: 'FOV scaling',       options: ['Auto', 'Fixed vertical'] },
   { id: 'volume',     label: 'Master volume',     min: 0, max: 1, step: 0.1, show: v => `${Math.round(v * 100)}%` },
@@ -1129,12 +1147,35 @@ const SETTINGS = [
   { id: 'shake',      label: 'Screen shake',      min: 0, max: 1, step: 0.25, show: v => `${Math.round(v * 100)}%` },
   { id: 'difficulty', label: 'Difficulty',        options: ['EASY', 'NORMAL', 'HARD'] },
   { id: 'autoReload', label: 'Auto reload',       bool: true },
-  { id: 'bloom',      label: 'Bloom glow',        bool: true },
+  { id: 'bloom',      label: 'Bloom'     ,        bool: true },
   // Preserve stored indices (0 dynamic, 1 native, 2 fixed) while cycling in display order.
-  { id: 'resolution', label: '3D resolution',     options: ['Dynamic', 'Native', '75% Res'], order: [0, 2, 1] },
+  { id: 'resolution', label: '3D resolution',     options: ['Dynamic', 'Native', '75%'], order: [0, 2, 1] },
   { id: 'oled',       label: 'OLED mode',         bool: true },
   { id: 'fps',        label: 'Show FPS',          bool: true },
 ];
+const sections = [
+  ['sens', 'invert', 'difficulty', 'autoReload', 'shake'],
+  ['resolution', 'fov', 'fovFit', 'bloom', 'oled', 'fps'],
+  ['volume', 'music', 'spatial'],
+  [], // Controls
+].map(ids => ids.map(id => SETTINGS.findIndex(d => d.id === id)));
+let section = 0;
+const hints = {
+  sens: 'Higher values turn the camera faster for the same mouse movement.',
+  invert: 'When on, moving the mouse up aims down.',
+  difficulty: 'Changes enemy strength, ammo drops and score. Applies to new runs.',
+  autoReload: 'Reload automatically when the magazine is empty.',
+  shake: 'Adjust camera movement from impacts, jumps and explosions.',
+  resolution: ['Adjusts 3D detail to keep play smooth. The HUD stays sharp.', 'Renders the arena at full resolution.', 'Renders at 75% width and height to reduce GPU load.'],
+  fov: 'Higher angles show more of the arena and make distant targets smaller.',
+  fovFit: ['Fits the view to your window as you resize it.', 'Keeps the same vertical angle at every window size.'],
+  bloom: DARK ? 'Adds a soft glow around bright lights.' : 'Glow is available only in dark themes.',
+  oled: 'Dims idle menus and softens flashes. Dark themes also get deeper blacks.',
+  fps: 'Shows frames per second and the current 3D render scale.',
+  volume: 'Adjust all game audio, including music.',
+  music: 'Set to zero to hear only sound effects.',
+  spatial: ['Use headphones to hear which direction enemies are coming from.', 'Pan sounds left and right for stereo speakers.', 'Use the original stereo mix.'],
+};
 const cfg = { sens: saved.get('sens', 0.0022) / 0.0022, invert: false, fov: 75, fovFit: 0, volume: 1, music: 1, spatial: HEADPHONES, shake: 1, difficulty: 1, autoReload: true, bloom: true, oled: DARK, resolution: 1, fps: false };
 {
   const s = saved.get('settings', null);
@@ -2439,7 +2480,7 @@ function resized() {
   gameplayZoom = viewZoom(camera.aspect, cfg.fov, cfg.fovFit);
   // Keep both columns and the upgrade choices visible in tiled windows.
   const style = document.documentElement.style;
-  style.setProperty('--help-scale', Math.min(1, innerWidth/1200, innerHeight/808));
+  sizeHelp();
   // Leave space for all eight columns and a full game-over history.
   style.setProperty('--runs-scale', Math.min(1, innerWidth / (innerWidth <= 700 ? 540 : 720), innerHeight / 680));
   style.setProperty('--card-scale', Math.min(1, innerWidth/740, innerHeight/420));
@@ -4700,25 +4741,60 @@ function changeSetting(i, dir) {
   renderSettings();
   SFX.tick(dir > 0 ? 1 : 0);
 }
-function renderSettings() {
-  const box = $('settings');
-  if (!box.children.length) SETTINGS.forEach((d, i) => {
-    const row = document.createElement('div');
-    row.className = 'set-row';
-    row.innerHTML = '<span></span><span class="set-val"><button data-d="-1">&lt;</button><b></b><button data-d="1">&gt;</button></span>';
-    row.firstChild.textContent = d.label;
-    row.addEventListener('mouseenter', () => { setSel = i; renderSettings(); });
-    row.addEventListener('click', event => { const b = event.target.closest('button'); setSel = i; changeSetting(i, b ? Number(b.dataset.d) : 1); });
-    box.append(row);
-  });
-  [...box.children].forEach((row, i) => { row.classList.toggle('sel', i === setSel); row.querySelector('b').textContent = settingText(SETTINGS[i]); });
+function sizeHelp() {
+  const height = sections[section].length ? 510 : 620;
+  $('help').style.setProperty('--help-scale', Math.min(1, innerWidth / 570, innerHeight / height));
 }
-// Called by the frame while the ? screen is up; true closes it.
+function selectSection(index) {
+  section = (index + sections.length) % sections.length;
+  setSel = sections[section][0] ?? -1;
+  sizeHelp();
+  renderSettings();
+}
+function renderSettings() {
+  const tabs = $('help-tabs'), box = $('settings');
+  if (!box.children.length) {
+    [...tabs.children].forEach((tab, i) => tab.addEventListener('click', () => selectSection(i)));
+    SETTINGS.forEach((d, i) => {
+      const row = document.createElement('div');
+      row.className = 'set-row';
+      row.innerHTML = '<span></span><span class="set-val"><button data-d="-1">&lt;</button><b></b><button data-d="1">&gt;</button></span>';
+      row.firstChild.textContent = d.label;
+      row.addEventListener('mouseenter', () => { setSel = i; renderSettings(); });
+      row.addEventListener('click', event => {
+        setSel = i;
+        changeSetting(i, Number(event.target.closest('button')?.dataset.d ?? 1));
+      });
+      box.append(row);
+    });
+  }
+  [...tabs.children].forEach((tab, i) => tab.setAttribute('aria-pressed', i === section));
+  const rows = sections[section];
+  $('options').hidden = $('adjust-keys').hidden = !rows.length;
+  $('controls').hidden = !!rows.length;
+  [...box.children].forEach((row, i) => {
+    row.hidden = !rows.includes(i);
+    if (row.hidden) return;
+    row.style.order = rows.indexOf(i);
+    row.classList.toggle('sel', i === setSel);
+    row.querySelector('b').textContent = settingText(SETTINGS[i]);
+  });
+  if (rows.length) {
+    const id = SETTINGS[setSel].id, hint = hints[id];
+    $('setting-hint').textContent = Array.isArray(hint) ? hint[cfg[id]] : hint;
+  }
+}
 function helpInput() {
   if (wasPressed('help') || wasPressed('pause')) return true;
-  const step = (wasPressed('down') ? 1 : 0) - (wasPressed('up') ? 1 : 0);
-  if (step) { setSel = (setSel + step + SETTINGS.length) % SETTINGS.length; renderSettings(); SFX.tick(); }
-  const dir = (wasPressed('right') || wasPressed('turnRight') ? 1 : 0) - (wasPressed('left') || wasPressed('turnLeft') ? 1 : 0);
+  const rows = sections[section];
+  if (!rows.length) return false;
+  const step = Number(wasPressed('down')) - Number(wasPressed('up'));
+  if (step) {
+    setSel = rows[(rows.indexOf(setSel) + step + rows.length) % rows.length];
+    renderSettings();
+    SFX.tick();
+  }
+  const dir = Number(wasPressed('right') || wasPressed('turnRight')) - Number(wasPressed('left') || wasPressed('turnLeft'));
   if (dir) changeSetting(setSel, dir);
   else if (wasPressed('action')) changeSetting(setSel, 1);
   return false;
@@ -4769,6 +4845,7 @@ function show(next) {
   if (next === 'paused' && state === 'playing') SFX.pause();
   if (state === 'paused' && next === 'playing') SFX.resume();
   state = next;
+  if (next === 'help') renderSettings();
   for (const id of ['title', 'paused', 'over', 'help']) $(id).classList.toggle('show', id === next || (id === 'over' && next === 'won'));
 }
 
