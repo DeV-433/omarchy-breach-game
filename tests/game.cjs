@@ -78,8 +78,75 @@ function harness() {
     up('KeyD', 'd');
     button('mouseup', 2);
   }
+  function checkEdgeCases() {
+    startRound();
+    check(validCheckpoint(checkpoint), 'fresh checkpoint');
+    for (const bad of [{ diff: 'map' }, { stats: { bolts: 1e12 } }, { ammo: -1 },
+      { levels: { rate: '3' } }, { stats: { reload: 0 } }]) {
+      check(!validCheckpoint({ ...checkpoint, ...bad }), 'invalid checkpoint ' + JSON.stringify(bad));
+    }
+
+    activate('drone', px, pz - 3);
+    for (let i = 0; i < 240; i++) updateEnemies(STEP);
+    check(hp < stats.maxHp, 'drone reaches stationary player');
+    fireNova();
+    check(hits === 0 && shots === 0, 'Nova is not a weapon hit');
+    clearWorld();
+    stats.pierce = 1;
+    activate('drone', px, pz - 2);
+    activate('drone', px, pz - 4);
+    shoot();
+    check(hits === 1 && shots === 1, 'one hit per piercing bolt');
+    clearWorld();
+
+    hp = stats.maxHp;
+    dropPickup(px, pz);
+    updatePickups(STEP);
+    check(pickups.some(p => p.active), 'preserve repair at full health');
+    hp--;
+    updatePickups(STEP);
+    check(hp === stats.maxHp && !pickups.some(p => p.active), 'collect repair when hurt');
+    reserve = stats.mag * MAX_MAGS;
+    dropAmmo(px, pz);
+    updateAmmo(STEP);
+    check(ammoDrops.some(d => d.active), 'preserve ammo at capacity');
+    ammo = reserve = 0;
+    startEmergency();
+    updateAmmo(STEP);
+    updateWeapon(STEP);
+    check(!emerg && reloading && reserve > 0, 'ammo cancels emergency');
+
+    dashT = jumpBuf = recoil = .1;
+    startSector(2);
+    check(!dashT && !jumpBuf && !recoil && !reloading && !novaT, 'clean sector transition');
+    phase = 'fight';
+    queue = [{ at: 0, type: 'sniper' }, { at: 0, type: 'sniper' }];
+    for (let i = 1; i < pools.sniper.length; i++) activate('sniper', 4, 4);
+    updateDirector(STEP);
+    check(queue.length === 1 && markers.filter(m => m.active).length === 1, 'reserve spawn slot');
+    removeEnemy(enemies[0]);
+    updateDirector(STEP);
+    check(!queue.length && markers.filter(m => m.active).length === 2, 'retry queued spawn');
+
+    startSector(5);
+    const boss = activate('boss', 0, -8);
+    const before = score;
+    killEnemy(boss);
+    check(ui['banner-sub'].textContent === '+' + fmt(score - before), 'boss points match score');
+    show('paused');
+    tick(.1);
+    check(bossBursts.index === 0 && flashT === 1, 'paused boss effects');
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ' }));
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', key: ' ' }));
+    key('Escape');
+    tick(STEP);
+    check(grounded, 'discard pause-screen jump');
+    check(bossBursts.index === 1, 'boss effects resume');
+    startSector(6);
+    check(!bossBursts && !pAliveT && !popups.some(p => p.active), 'discard old effects');
+  }
   window.runChecks = stage => {
-    check(state === 'title', 'expected title');
+    check(state === 'title' && !runOn, 'title has no active run');
     if (stage === 'round' || stage === 'reload') {
       check(cfg.oled === (stage === 'round' ? DARK : !DARK), 'OLED default or saved preference');
       key('Slash', '?');
@@ -178,6 +245,7 @@ function harness() {
       check(sector === 5 && score === 420 && hp === 37, 'sector checkpoint');
       die();
       check(!saved.get('state', null), 'cleared checkpoint');
+      checkEdgeCases();
       return;
     }
     key('Space', ' ');

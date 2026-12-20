@@ -1192,10 +1192,12 @@ const hints = {
 };
 const cfg = { sens: saved.get('sens', 0.0022) / 0.0022, invert: false, fov: 75, fovFit: 0, volume: 1, music: 1, spatial: HEADPHONES, shake: 1, difficulty: 1, autoReload: true, blur: 1, bloom: true, oled: DARK, resolution: 1, fps: false };
 {
+  if (!Number.isFinite(cfg.sens)) cfg.sens = 1;
+  cfg.sens = clamp(cfg.sens, .25, 3);
   const s = saved.get('settings', null);
   if (s && typeof s === 'object') for (const d of SETTINGS) {
     const v = s[d.id];
-    if (typeof v !== typeof cfg[d.id]) continue;
+    if (typeof v !== typeof cfg[d.id] || (!d.bool && !Number.isFinite(v))) continue;
     cfg[d.id] = d.options ? clamp(Math.round(v), 0, d.options.length - 1) : d.bool ? v : clamp(v, d.min, d.max);
   }
 }
@@ -1233,8 +1235,35 @@ let bestSector = saved.get('bestSector', 0);
 // The run in progress, saved at the start of every sector (so after each upgrade is chosen): a reload,
 // or a trip back to Game Vibes, resumes at that sector's start. None of it under #seed=, which stays
 // a fixed replay and never touches a real save.
-const validCheckpoint = c => c && Number.isInteger(c.sector) && c.sector >= 1 && Number.isFinite(c.score) && Number.isFinite(c.hp) && c.hp > 0
-  && c.stats && typeof c.stats === 'object' && c.levels && typeof c.levels === 'object' && DIFFS[c.diff] ? c : null;
+function validCheckpoint(c) {
+  if (!c || !Number.isSafeInteger(c.sector) || c.sector < 1 ||
+      !Number.isFinite(c.score) || c.score < 0 || !Number.isFinite(c.hp) || c.hp <= 0 ||
+      !Number.isInteger(c.diff) || !DIFFS[c.diff]) return null;
+  const record = v => v && typeof v === 'object' && !Array.isArray(v);
+  if (!record(c.stats) || !record(c.levels)) return null;
+  // Older saves may omit newer stats. Validate before using a saved value
+  // as a loop count, timer, divisor or ammunition capacity.
+  const defaults = baseStats(), stats = { ...defaults, ...c.stats };
+  for (const [key, initial] of Object.entries(defaults)) {
+    const v = stats[key];
+    if (!Number.isFinite(v) || v < 0 || (initial > 0 && v === 0)) return null;
+  }
+  for (const [key, max] of Object.entries({ bolts: 4, mag: 88, airJumps: 2, pierce: 3 })) {
+    if (!Number.isInteger(stats[key]) || stats[key] > max) return null;
+  }
+  for (const u of UPGRADES) {
+    const n = c.levels[u.id] ?? 0;
+    // Field Repair is repeatable after all permanent upgrades are maxed.
+    if (!Number.isSafeInteger(n) || n < 0 || (u.id !== 'repair' && n > u.max)) return null;
+  }
+  for (const key of ['ammo', 'reserve', 'shots', 'hits', 'kills', 'perfects']) {
+    if (c[key] != null && (!Number.isSafeInteger(c[key]) || c[key] < 0)) return null;
+  }
+  if (c.ammo > stats.mag || c.reserve > stats.mag * MAX_MAGS ||
+      !Number.isFinite(c.nova ?? 0) || c.nova < 0 || c.nova > 1 ||
+      !Number.isFinite(c.runTime ?? 0) || c.runTime < 0) return null;
+  return c;
+}
 let checkpoint = FIXED_SEED ? null : validCheckpoint(saved.get('state', null));
 function saveCheckpoint() {
   if (FIXED_SEED) return;
@@ -2548,15 +2577,15 @@ function adaptResolution(dt) {
 }
 
 function reset() {
-  runDiff = cfg.difficulty; DF = DIFFS[runDiff]; runOn = true;
+  runDiff = cfg.difficulty; DF = DIFFS[runDiff];
   played = booted;
+  runOn = played;
   booted = true;
   stats = baseStats();
   levels = {};
   hp = stats.maxHp;
   score = 0; combo = 0; comboT = 0; kills = 0; shots = 0; hits = 0; nova = 0; deathT = 0;
-  invuln = 0; dashT = 0; dashCd = 0; fireCool = 0; recoil = 0; kickDebt = 0; heat = 0; walkT = 0; turnVel = 0; strafeIn = 0; moving = false;
-  adsK = 0; lockLost = false; pendingChoice = -1;
+  lockLost = false; pendingChoice = -1;
   runTime = 0; perfects = 0;
   ui.upgrade.classList.remove('show');
   lastLayout = '';
@@ -2593,6 +2622,13 @@ function levelUpRandomly() {
 }
 
 function clearWorld() {
+  bossBursts = null;
+  for (const p of popups) { p.active = false; p.el.style.display = 'none'; }
+  pAliveT = pNext = 0;
+  pLife.fill(0);
+  for (let i = 1; i < pPos.length; i += 3) pPos[i] = -100;
+  novaT = 0;
+  novaRing.visible = novaShell.visible = false;
   for (const t of tracers) { t.life = 0; t.mesh.visible = false; }
   muzzleT = 0;
   for (const e of enemies) { e.active = false; e.group.visible = false; for (const o of e.extra) o.visible = false; }
@@ -2624,6 +2660,18 @@ function startSector(n, restored = null) {
   const layout = Object.hasOwn(LAYOUTS, layoutKey) ? LAYOUTS[lastLayout = layoutKey] : layoutFor(n);
   buildArena(layout);
   px = 0; pz = SPAWN_Z; pvx = 0; pvz = 0; yaw = 0; pitch = 0;
+  // A fresh sector must start in the same state as its saved checkpoint.
+  invuln = dashT = dashCd = jumpBuf = coyote = landT = 0;
+  fireCool = recoil = kickDebt = heat = gunTilt = shellT = adsK = 0;
+  walkT = turnVel = strafeIn = roll = shake = 0;
+  moving = false;
+  sinceShot = 1;
+  combo = comboT = bossAmmoT = _warnLvl = 0;
+  hazardT = Infinity;
+  speedT = killT = hitT = dmgT = flashT = 0;
+  hudX = hudY = hudLX = hudLY = 0; hudLZ = pz;
+  turnDelta.set(0, 0); blurStep.set(0, 0); blurKernel.set(0, 0, 0);
+  blurPass.enabled = false;
   phase = 'intro'; phaseT = 0; sectorTime = 0; flawless = true;
   if (weapon) ammo = rifleMag;
   weapon = null; reloading = false; overcharged = false; jamT = 0; emerg = null; scavenging = false;
@@ -2632,7 +2680,7 @@ function startSector(n, restored = null) {
   py = 0; vy = 0; grounded = true; airJumps = stats.airJumps; ppx = px; ppy = 0; ppz = pz; eye = EYE;
   const fresh = { 2: TYPES.crawler.name, 3: 'CHARGERS', 4: 'BRUTES', 6: `${TYPES.sniper.name} & ${TYPES.thumper.name}`, 7: TYPES.bulwark.name }[n];
   banner(`SECTOR ${n}`, n % 5 === 0 ? `${layout.name} · ${n % 10 === 0 ? 'THE THUMPER' : 'A WARDEN'} AWAITS` : fresh ? `${layout.name} · NEW: ${fresh}` : layout.name, 2.4);
-  if (n > bestSector && booted && played) { bestSector = n; saved.set('bestSector', n); ui.titleBest(); }
+  if (n > bestSector && played) { bestSector = n; saved.set('bestSector', n); ui.titleBest(); }
   if (played && !restored) saveCheckpoint();
   if (state === 'playing') SFX.sectorStart();
 }
@@ -2771,6 +2819,7 @@ function update(dt) {
   sectorTime += dt;
   runTime += dt;
 
+  if (bossBursts) stepBossBursts(dt);
   updatePlayer(dt);
   updateWeapon(dt);
   if (state !== 'playing') return;
@@ -2897,7 +2946,11 @@ function updateWeapon(dt) {
   if (wasPressed('nova')) {
     if (nova >= 1) fireNova(); else SFX.denied();
   }
-  if (scavenging && (ammo > 0 || reserveNow() > 0)) scavenging = false;     // ammo found another way
+  if ((emerg || scavenging) && (ammo > 0 || reserveNow() > 0)) {
+    emerg = null;
+    scavenging = false;
+    if (!ammo && cfg.autoReload && !reloading) startReload();
+  }
   if (emerg) { emergencyStep(dt); heat = Math.max(0, heat - dt * 1.5); return; }
   if (reloading && shellReload()) {
     // A shotgun loads one shell at a time, and firing stops the loading.
@@ -3055,6 +3108,9 @@ function shoot() {
       const t = rayEnemy(px, eye, pz, dx, dy, dz, e);
       if (t >= 0 && t < tWall) hitList.push([t, e]);
     }
+    // Accuracy counts each bolt once, including shield hits. Piercing,
+    // stomps and Nova should never inflate it.
+    if (hitList.length) hits++;
     if (hitList.length > 1) hitList.sort((p, q) => p[0] - q[0]);
     let left = 1 + pierce, end = tWall;
     for (const [t, e] of hitList) {
@@ -3085,7 +3141,6 @@ function shieldFaces(e) {
   return (-Math.sin(e.face) * tx - Math.cos(e.face) * tz) / d > 0.3;
 }
 function hitShield(e, amount, x, y, z) {
-  hits++;
   e.shieldHp -= amount;
   e.shieldFlash = 1;
   burst(x, y, z, e.def.color, 5, 5, 0.3);
@@ -3135,7 +3190,6 @@ function damageEnemy(e, amount, crit, x, y, z) {
   // The Thumper is exposed while it stands spent after a blast: every hit lands double.
   const exposed = e.type === 'thumperBoss' && e.mode === 'cool';
   if (exposed) amount *= 2;
-  hits++;
   e.hp -= amount;
   e.flash = 1;
   hitT = 1;
@@ -3180,13 +3234,26 @@ function killEnemy(e) {
       activate('drone', e.x + Math.cos(a) * 1.3, e.z + Math.sin(a) * 1.3, { stun: 0.7 });
     }
   }
-  if (e.def.boss) bossDown(e);
+  if (e.def.boss) bossDown(e, gain);
 }
 
-function bossDown(e) {
+// Timed on the simulation clock so pausing also pauses the explosions.
+let bossBursts = null;
+function stepBossBursts(dt) {
+  const b = bossBursts;
+  b.delay -= dt;
+  if (b.delay > 0) return;
+  burst(b.x + (visualRandom() - .5) * 5, 2 + visualRandom() * 4, b.z + (visualRandom() - .5) * 5,
+    b.index % 2 ? PALETTE.yellow : PALETTE.red, 60, 12, 1.1);
+  worldSound(SFX.boom, b.x, 2, b.z);
+  b.delay += .14;
+  if (++b.index === 6) bossBursts = null;
+}
+
+function bossDown(e, gain) {
   flashT = 1;
   shake = 0.35 * cfg.shake;
-  for (let i = 0; i < 6; i++) setTimeout(() => { burst(e.x + (visualRandom() - 0.5) * 5, 2 + visualRandom() * 4, e.z + (visualRandom() - 0.5) * 5, i % 2 ? PALETTE.yellow : PALETTE.red, 60, 12, 1.1); worldSound(SFX.boom, e.x, 2, e.z); }, i * 140);
+  bossBursts = { x: e.x, z: e.z, delay: 0, index: 0 };
   purging = true;
   for (const other of [...enemies]) killEnemy(other);
   purging = false;
@@ -3195,7 +3262,7 @@ function bossDown(e) {
   for (const b of bullets) b.active = false;
   clearQuakes();
   for (let i = 0; i < 4; i++) dropPickup(e.x + (random() - 0.5) * 6, e.z + (random() - 0.5) * 6);
-  banner(`${e.type === 'boss' ? 'WARDEN' : 'THUMPER'} DESTROYED`, `+${fmt(e.def.points * comboMult() * DF.score)}`, 2);
+  banner(`${e.type === 'boss' ? 'WARDEN' : 'THUMPER'} DESTROYED`, `+${fmt(gain)}`, 2);
 }
 
 function removeEnemy(e) {
@@ -3271,19 +3338,18 @@ function updateDirector(dt) {
   spawnClock += dt;
   while (queue.length && queue[0].at <= spawnClock) {
     const { type } = queue[0];
-    if (!pools[type].some(e => !e.active)) break;
+    if (!beginSpawn(type)) break;
     queue.shift();
-    beginSpawn(type);
   }
   for (let i = 0; i < markers.length; i++) {
     const m = markers[i];
     if (!m.active) continue;
     m.t += dt;
     if (m.t >= m.dur) {
-      m.active = false;
-      m.group.visible = false;
       const e = activate(m.type, m.x, m.z, m.opts);
       if (e) {
+        m.active = false;
+        m.group.visible = false;
         burst(m.x, 1.2, m.z, TYPES[m.type].color, 30, 7, 0.6);
         if (due('spawn', 0.05)) worldSound(SFX.spawnIn, m.x, 1.2, m.z);
       }
@@ -3316,8 +3382,14 @@ function spawnSpot(minDist, near) {
 
 const _markerColors = new Map();
 function beginSpawn(type, near, opts = null) {
+  // Reserve a pooled enemy for each telegraph. Keep queued enemies in
+  // the wave when either pool is at capacity.
+  let free = 0;
+  for (const e of pools[type]) if (!e.active) free++;
+  for (const m of markers) if (m.active && m.type === type) free--;
+  if (free <= 0) return false;
   const m = markers.find(m => !m.active);
-  if (!m) return;
+  if (!m) return false;
   const big = TYPES[type].boss;
   const spot = big ? { x: 0, z: -8 } : opts?.at ?? spawnSpot(type === 'drone' ? 11 : type === 'sniper' ? 17 : 13, near);
   const c = TYPES[type].color;
@@ -3330,6 +3402,7 @@ function beginSpawn(type, near, opts = null) {
   m.group.scale.setScalar(big ? 3 : type === 'brute' ? 1.6 : 1);
   m.group.visible = true;
   if (big || due('mark', 0.08)) worldSound(SFX.spawnMark, spot.x, 1.2, spot.z, null, big);
+  return true;
 }
 
 function activate(type, x, z, opts) {
@@ -3409,9 +3482,11 @@ function updateEnemies(dt) {
     if (e.type === 'crawler') updateTrail(e);
 
     // Touching the player hurts, once a second; it bounces off.
-    const touch = e.def.r + PLAYER_R;
     const reach = e.type === 'drone' ? 2.4 : e.def.y1 - 0.4;     // jumped clear above this
-    if (e.type !== 'charger' && e.type !== 'turret' && e.type !== 'crawler' && dist < touch && e.cool <= 0 && py < reach) {
+    // Test the attempted move before the safety gap pushes the model
+    // away. Otherwise a stationary player can never be touched by a drone.
+    const contact = e.type === 'boss' ? od < e.def.r + PLAYER_R : od < keep;
+    if (e.type !== 'charger' && e.type !== 'turret' && e.type !== 'crawler' && contact && e.cool <= 0 && py < reach) {
       e.cool = 1;
       damagePlayer(e.type === 'drone' ? 10 : e.type === 'boss' ? 15 : 18, e.x, e.z);
       e.vx = -nx * 10; e.vz = -nz * 10;
@@ -3936,12 +4011,13 @@ function updatePickups(dt) {
     if (!p.active) continue;
     p.t += dt;
     const dx = px - p.x, dz = pz - p.z, d = hyp(dx, dz);
-    if (d < 5 || phase === 'cleared') { const k = Math.min(1, dt * 14 / Math.max(d, 0.1)); p.x += dx * k; p.z += dz * k; }
-    if (d < 1.1) {
+    if (hp < stats.maxHp && (d < 5 || phase === 'cleared')) { const k = Math.min(1, dt * 14 / Math.max(d, 0.1)); p.x += dx * k; p.z += dz * k; }
+    if (d < 1.1 && hp < stats.maxHp) {
       p.active = false;
       p.mesh.visible = false;
-      hp = Math.min(stats.maxHp, hp + 15);
-      popup('+15', p.x, 1.4, p.z, PALETTE.green);
+      const repair = Math.min(15, stats.maxHp - hp);
+      hp += repair;
+      popup(`+${Math.ceil(repair)}`, p.x, 1.4, p.z, PALETTE.green);
       SFX.heal();
       burst(p.x, 1, p.z, PALETTE.green, 14, 4, 0.5);
     } else if (p.t > 16) { p.active = false; p.mesh.visible = false; }
@@ -3985,12 +4061,13 @@ function updateAmmo(dt) {
     if (!d.active) continue;
     d.t += dt;
     const dx = px - d.x, dz = pz - d.z, dist = hyp(dx, dz);
-    if (dist < 4) { const k = Math.min(1, dt * 10 / Math.max(dist, 0.1)); d.x += dx * k; d.z += dz * k; }
-    if (dist < 1.1 && py < 2) {
+    if (reserve < stats.mag * MAX_MAGS && dist < 4) { const k = Math.min(1, dt * 10 / Math.max(dist, 0.1)); d.x += dx * k; d.z += dz * k; }
+    if (dist < 1.1 && py < 2 && reserve < stats.mag * MAX_MAGS) {
       d.active = false; d.group.visible = false;
       const n = Math.round(stats.mag * 1.5);
+      const before = reserve;
       giveReserve(n);
-      popup(`+${n} AMMO`, d.x, 1.4, d.z, PALETTE.accent);
+      popup(`+${reserve - before} AMMO`, d.x, 1.4, d.z, PALETTE.accent);
       SFX.ammoPickup();
     } else if (d.t > 18) { d.active = false; d.group.visible = false; }
   }
@@ -4549,14 +4626,14 @@ function draw(dt, alpha = 1) {
   }
   bannerT = Math.max(0, bannerT - live);
   sty(ui.banner, 'opacity', op(clamp(bannerT / 0.4, 0, 1)));
-  hitT = Math.max(0, hitT - dt * 7);
+  hitT = Math.max(0, hitT - live * 7);
   sty(ui.hitmark, 'opacity', op(hitT));
   dmgT = Math.max(0, dmgT - live * 1.6);
   const lowHp = stats && state === 'playing' && hp < stats.maxHp * 0.3 ? 0.3 + 0.15 * Math.sin(time * 6) : 0;
   sty(ui.vignette, 'opacity', op(Math.max(dmgT * 0.9, lowHp)));
   sty(ui.dmgdir, 'opacity', op(dmgT));
   if (dmgT > 0) sty(ui.dmgdir, 'transform', `rotate(${(-(dmgAngle - yaw) + Math.PI).toFixed(3)}rad)`);
-  flashT = Math.max(0, flashT - dt * 2.5);
+  flashT = Math.max(0, flashT - live * 2.5);
   sty(ui.flash, 'opacity', op(flashT * (cfg.oled ? .18 : .35)));
   cls(ui.crosshair, 'ads', adsK > 0.5 && state === 'playing');
   const gap = `${((5 + recoil * 5 + (moving ? 2 : 0)) * (1 - adsK * 0.6)).toFixed(1)}px`;
@@ -4639,7 +4716,7 @@ function draw(dt, alpha = 1) {
   // Popups move by transform, which the page can draw without laying anything out again.
   for (const p of popups) {
     if (!p.active) continue;
-    p.t += dt;
+    p.t += live;
     const life = p.center ? 1.3 : 0.9;
     if (p.t > life) { p.active = false; p.el.style.display = 'none'; continue; }
     let o = clamp((life - p.t) / 0.35, 0, 1), x, y;
@@ -5067,7 +5144,10 @@ function show(next) {
   wakeDisplay();
   clearTrigger();
   if (next === 'paused' && state === 'playing') SFX.pause();
-  if (state === 'paused' && next === 'playing') SFX.resume();
+  if (state === 'paused' && next === 'playing') {
+    _stepPressed.clear(); // don't carry menu presses into the first simulation step
+    SFX.resume();
+  }
   state = next;
   if (next === 'help') renderSettings();
   for (const id of ['title', 'paused', 'over', 'help']) $(id).classList.toggle('show', id === next || (id === 'over' && next === 'won'));
