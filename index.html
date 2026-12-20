@@ -522,17 +522,29 @@ const keyBinding = event => {
 };
 const _held = new Map(), _pressed = new Set(), _stepPressed = new Set();
 let _inStep = false;
-const isHeld = action => [..._held.values()].some(key => ACTIONS[action].includes(key));
-const wasPressed = action => ACTIONS[action].some(key => (_inStep ? _stepPressed : _pressed).has(key));
+function isHeld(action) {
+  const bindings = ACTIONS[action];
+  for (const key of _held.values()) if (bindings.includes(key)) return true;
+  return false;
+}
+function wasPressed(action) {
+  const pressed = _inStep ? _stepPressed : _pressed;
+  if (!pressed.size) return false;
+  for (const key of ACTIONS[action]) if (pressed.has(key)) return true;
+  return false;
+}
 addEventListener('keydown', event => {
   if (state === 'help' && event.code === 'Tab') {
     event.preventDefault();
     if (!event.repeat) selectSection(section + (event.shiftKey ? -1 : 1));
     return;
   }
-  const key = (event.repeat && _held.get(event.code)) || keyBinding(event);
+  const key = _held.get(event.code) ?? keyBinding(event);
   if (actionKeys.has(key)) event.preventDefault();
-  if (!event.repeat) { _pressed.add(key); _stepPressed.add(key); }
+  if (event.repeat) return;
+  _pressed.add(key);
+  _stepPressed.add(key);
+  if (state === 'playing' && phase !== 'upgrade' && ACTIONS.fire.includes(key)) firePressed = true;
   _held.set(event.code, key);
   _unlockSound();
 });
@@ -1211,12 +1223,12 @@ let py = 0, vy = 0, grounded = true, coyote = 0, jumpBuf = 0, airJumps = 0, land
 let fpsAcc = 0, fpsFrames = 0, fpsVal = 0, setSel = 0;
 let ammo = 24, reloading = false, reloadT = 0, reloadDur = 1, reloadTried = false, overcharged = false, jamT = 0, gunTilt = 0, runTime = 0, perfects = 0;
 let purging = false;
-const _from = new THREE.Vector3();
+const tracerAxis = new THREE.Vector3(0, 0, 1), tracerDirection = new THREE.Vector3();
 let time = 0, played = false, booted = false;
 let choices = [], sel = 0, upgradeT = 0, pendingChoice = -1;
 let _warnLvl = 0, hazardT = Infinity, bossAmmoT = 0, reserve = 0, modReserve = 0, rifleMag = 0, emerg = null, scavenging = false;
 let adsHeld = false, adsK = 0, kickDebt = 0, sinceShot = 1, shellT = 0;
-let mouseFire = false, wantMouse = false, lockLost = false, lockLostAt = 0;
+let firePressed = false, mouseFire = false, wantMouse = false, lockLost = false, lockLostAt = 0;
 let bestSector = saved.get('bestSector', 0);
 // The run in progress, saved at the start of every sector (so after each upgrade is chosen): a reload,
 // or a trip back to Game Vibes, resumes at that sector's start. None of it under #seed=, which stays
@@ -1260,7 +1272,7 @@ let boltCores, boltHalos, bloomPass, floorMaterial, repaintDistrict;
 let lastActivity = performance.now();
 function wakeDisplay() {
   lastActivity = performance.now();
-  document.body.classList.remove('idle');
+  if (document.body.classList.contains('idle')) document.body.classList.remove('idle');
 }
 for (const event of ['keydown', 'pointerdown', 'pointermove', 'wheel', 'focus']) {
   window.addEventListener(event, wakeDisplay, { passive: true });
@@ -1269,7 +1281,7 @@ let particles, pPos, pCol, pBase, pVel, pLife, pMax, pNext = 0, pAliveT = 0;   /
 const P_MAX = 1600;
 let novaRing, novaShell, novaT = 0, novaX = 0, novaZ = 0;
 let radar, rctx, ui = {};
-const _v = new THREE.Vector3(), _e = new THREE.Euler(0, 0, 0, 'YXZ'), _tmp = { x: 0, z: 0 };
+const _v = new THREE.Vector3(), _tmp = { x: 0, z: 0 };
 
 // Paint the district once at startup. All surfaces use the current desktop palette.
 function surface(w, h, paint, repeat = 1) {
@@ -1694,7 +1706,7 @@ function build() {
     const m = new THREE.Mesh(G.tracer, mat);
     m.visible = false;
     scene.add(m);
-    tracers.push({ mesh: m, mat, life: 0, decay: 14 });
+    tracers.push({ mesh: m, mat, end: new THREE.Vector3(), life: 0, decay: 14 });
   }
 
   // Repair pickups.
@@ -1937,10 +1949,13 @@ function build() {
   ui.lock = lock;
   ui.locked = locked;
   canvas.addEventListener('mousedown', event => {
-    if (state === 'help' || state === 'paused') return;
-    if (event.button === 0) mouseFire = true;
-    if (event.button === 2) adsHeld = state === 'playing';
-    if (state !== 'playing' || phase !== 'upgrade') { wantMouse = true; lock(); }
+    if (state === 'help' || state === 'paused' || (state === 'playing' && phase === 'upgrade')) return;
+    if (state === 'playing') {
+      if (event.button === 0) firePressed = mouseFire = true;
+      if (event.button === 2) adsHeld = true;
+    }
+    wantMouse = true;
+    lock();
   });
   addEventListener('mouseup', event => { if (event.button === 0) mouseFire = false; if (event.button === 2) adsHeld = false; });
   document.addEventListener('mousemove', event => {
@@ -1954,7 +1969,7 @@ function build() {
   });
   document.addEventListener('pointerlockchange', () => {
     if (locked()) { lockLost = false; return; }
-    mouseFire = false; adsHeld = false;
+    firePressed = mouseFire = adsHeld = false;
     if (state === 'playing' && phase !== 'upgrade') { lockLost = true; lockLostAt = performance.now(); }
   });
   // A key is a gesture the browser accepts for capturing the mouse again, for whoever aims with it.
@@ -2541,7 +2556,7 @@ function reset() {
   hp = stats.maxHp;
   score = 0; combo = 0; comboT = 0; kills = 0; shots = 0; hits = 0; nova = 0; deathT = 0;
   invuln = 0; dashT = 0; dashCd = 0; fireCool = 0; recoil = 0; kickDebt = 0; heat = 0; walkT = 0; turnVel = 0; strafeIn = 0; moving = false;
-  mouseFire = false; adsHeld = false; adsK = 0; lockLost = false; pendingChoice = -1;
+  adsK = 0; lockLost = false; pendingChoice = -1;
   runTime = 0; perfects = 0;
   ui.upgrade.classList.remove('show');
   lastLayout = '';
@@ -2578,6 +2593,8 @@ function levelUpRandomly() {
 }
 
 function clearWorld() {
+  for (const t of tracers) { t.life = 0; t.mesh.visible = false; }
+  muzzleT = 0;
   for (const e of enemies) { e.active = false; e.group.visible = false; for (const o of e.extra) o.visible = false; }
   for (const d of weaponDrops) { d.active = false; d.group.visible = false; }
   for (const d of ammoDrops) { d.active = false; d.group.visible = false; }
@@ -2590,7 +2607,14 @@ function clearWorld() {
   bossRef = null;
 }
 
+function clearTrigger() {
+  firePressed = mouseFire = adsHeld = false;
+  // Enter also starts a run and confirms upgrades. Require a fresh press.
+  for (const [code, key] of _held) if (ACTIONS.fire.includes(key)) _held.delete(code);
+}
+
 function startSector(n, restored = null) {
+  clearTrigger();
   const layoutKey = restored?.layout;
   nextBeat = musicStep = 0;
   sector = n;
@@ -2706,7 +2730,7 @@ function openUpgrade() {
   ui['upgrade-sub'].textContent = `Choose an upgrade before sector ${sector + 1}`;
   markSelected();
   ui.upgrade.classList.add('show');
-  mouseFire = false;
+  clearTrigger();
   if (ui.locked()) document.exitPointerLock();
   SFX.upgradeOpen();
 }
@@ -2768,7 +2792,8 @@ function update(dt) {
 
 function updatePlayer(dt) {
   const turn = (isHeld('turnLeft') ? 1 : 0) - (isHeld('turnRight') ? 1 : 0);
-  turnVel = damp(turnVel, turn * 2.8, 12, dt);
+  // Keep the same top speed, with less lag on presses, stops and reversals.
+  turnVel = damp(turnVel, turn * 2.8, 22, dt);
   yaw += turnVel * dt;
   if (Math.abs(turnVel) > .001) turnDelta.x += turnVel * dt;
   const f = (isHeld('up') ? 1 : 0) - (isHeld('down') ? 1 : 0), s = (isHeld('right') ? 1 : 0) - (isHeld('left') ? 1 : 0);
@@ -2861,7 +2886,7 @@ function land(speed) {
 function updateWeapon(dt) {
   fireCool -= dt;
   jamT = Math.max(0, jamT - dt);
-  const firing = isHeld('fire') || mouseFire;
+  const firing = firePressed || mouseFire || isHeld('fire');
   // Recoil recovers by itself shortly after the last shot, pulling the aim back down.
   sinceShot += dt;
   if (sinceShot > 0.09 && kickDebt > 0) {
@@ -2894,18 +2919,25 @@ function updateWeapon(dt) {
     if (weapon) spendWeapon();
     else if (!scavenging) { startEmergency(); return; }
   }
-  const canFire = !reloading || (shellReload() && ammo > 0);
-  if (firing && fireCool <= 0 && canFire) {
-    reloading = false;
-    if (ammo > 0) {
-      fireCool = stats.fireInterval * (W()?.rate ?? 1);
-      shoot();
-      if (--ammo <= 0) { if (cfg.autoReload) startReload(); }
-      else if (ammo <= magSize() * 0.25) SFX.lowAmmo();          // the last quarter of a magazine ticks
-    } else if (cfg.autoReload) startReload();
+  if (firing && fireCool <= 0 && canShoot()) {
+    if (ammo > 0) fireRound();
+    else if (cfg.autoReload) startReload();
     else { fireCool = 0.3; SFX.dryClick(); }     // a dry click: R to reload
   }
   heat = firing && !reloading ? Math.min(1, heat + dt * 1.2) : Math.max(0, heat - dt * 1.5);
+}
+
+function canShoot() {
+  return !emerg && (!reloading || (shellReload() && ammo > 0));
+}
+
+function fireRound(elapsed = 0) {
+  firePressed = false;
+  reloading = false;
+  fireCool = stats.fireInterval * (W()?.rate ?? 1) + elapsed;
+  shoot();
+  if (--ammo <= 0) { if (cfg.autoReload) startReload(); }
+  else if (ammo <= magSize() * 0.25) SFX.lowAmmo();
 }
 
 function spendWeapon() {
@@ -2996,11 +3028,6 @@ function finishReload(perfect) {
   SFX.perfect();
 }
 
-function muzzlePoint(out) {
-  _e.set(pitch, yaw, 0);
-  return out.set(0.19 * (1 - adsK), -0.17 + adsK * 0.07, -0.95).applyEuler(_e).add(_v.set(px, eye, pz));
-}
-
 function shoot() {
   const w = W();
   recoil = (w?.kick ?? 1) * (1 - adsK * 0.4);
@@ -3009,7 +3036,6 @@ function shoot() {
   else if (weapon === 'scatter') SFX.scatter();
   else if (weapon === 'rail') { SFX.rail(); flashT = Math.max(flashT, 0.15); }
   else SFX.storm();
-  const from = muzzlePoint(_from);
   const spread = w?.pellets > 1, count = spread ? w.pellets + (stats.bolts - 1) * 2 : stats.bolts;
   const dmgBase = stats.damage * (w?.dmg ?? 1) * (overcharged ? OVERCHARGE : 1), pierce = w?.pierce ?? stats.pierce, rail = weapon === 'rail';
   const color = w ? w.color : overcharged ? PALETTE.yellow : PALETTE.accent;
@@ -3040,7 +3066,7 @@ function shoot() {
       if (--left === 0) end = t;
     }
     const ex = px + dx * end, ey = eye + dy * end, ez = pz + dz * end;
-    tracer(from, ex, ey, ez, color, w?.thick ?? 1);
+    tracer(ex, ey, ez, color, w?.thick ?? 1);
     if (left > 0 && end < 80) { burst(ex, ey, ez, color, spread ? 2 : 5, 4, 0.3); if (end < 30 && due('wall', 0.06)) worldSound(SFX.wallHit, ex, ey, ez); }
   }
   // Recoil, after the shot: the aim kicks up (less once it has already climbed far) and a little sideways.
@@ -3075,18 +3101,33 @@ function breakShield(e) {
 }
 
 const _tracerColors = new Map();
-function tracer(from, x, y, z, color = PALETTE.accent, thick = 1) {
+function tracer(x, y, z, color = PALETTE.accent, thick = 1) {
   const t = tracers.find(t => t.life <= 0) ?? tracers[0];
   let c = _tracerColors.get(color);
   if (!c) { c = DARK ? hot(mix(color, PALETTE.foreground, 0.45), 1.3) : mix(color, '#000000', 0.1); _tracerColors.set(color, c); }
   t.mat.color.copy(c);
   t.decay = thick > 2 ? 3.5 : 14;
-  const len = hyp(x - from.x, y - from.y, z - from.z);
-  t.mesh.position.set((from.x + x) / 2, (from.y + y) / 2, (from.z + z) / 2);
-  t.mesh.lookAt(x, y, z);
-  t.mesh.scale.set(thick, thick, len);
-  t.mesh.visible = true;
+  t.end.set(x, y, z);
+  t.mesh.scale.setScalar(thick);
   t.life = 1;
+}
+
+// Hitscan fixes the impact at firing time. Only the visual origin follows
+// the gun, after camera bob, sway, ADS, recoil and reload poses are applied.
+function drawTracers(live) {
+  let origin = muzzleT > 0 ? muzzleFlash.getWorldPosition(muzzleLight.position) : null;
+  for (const t of tracers) {
+    if (t.life <= 0) { t.mesh.visible = false; continue; }
+    origin ??= muzzleFlash.getWorldPosition(muzzleLight.position);
+    const m = t.mesh;
+    tracerDirection.subVectors(t.end, origin);
+    m.position.addVectors(origin, t.end).multiplyScalar(.5);
+    m.scale.z = tracerDirection.length();
+    m.quaternion.setFromUnitVectors(tracerAxis, tracerDirection.normalize());
+    m.visible = true;
+    t.mat.opacity = t.life;
+    t.life = Math.max(0, t.life - live * t.decay);
+  }
 }
 
 function damageEnemy(e, amount, crit, x, y, z) {
@@ -4319,14 +4360,6 @@ function draw(dt, alpha = 1) {
   boltCores.count = boltHalos.count = count;
   if (count) boltCores.instanceMatrix.needsUpdate = true;
 
-  // Tracers fade quickly.
-  for (const t of tracers) {
-    if (t.life <= 0) continue;
-    t.life -= live * t.decay;
-    t.mat.opacity = Math.max(0, t.life);
-    if (t.life <= 0) t.mesh.visible = false;
-  }
-
   for (const p of pickups) {
     if (!p.active) continue;
     p.mesh.position.set(p.x, 1 + Math.sin(time * 3 + p.x) * 0.2, p.z);
@@ -4382,6 +4415,22 @@ function draw(dt, alpha = 1) {
     novaShell.material.opacity = novaT * 0.25;
   }
 
+  // Render from the latest physics pose plus just the unsimulated fraction
+  // of a step. Only the local view is predicted. Never extrapolate through
+  // cover or let the prediction affect hit tests, movement or saved state.
+  const fraction = menu ? 0 : clamp(alpha, 0, 1);
+  let hx = px, hy = py, hz = pz;
+  if (fraction > 0) {
+    _tmp.x = px + (px - ppx) * fraction;
+    _tmp.z = pz + (pz - ppz) * fraction;
+    if (_tmp.x !== px || _tmp.z !== pz) pushOut(_tmp, PLAYER_R, py + STEP_UP);
+    hx = _tmp.x; hz = _tmp.z;
+    if (!grounded) {
+      hy += vy * STEP * fraction;
+      if (vy < 0) hy = Math.max(hy, Math.min(py, groundAt(hx, hz, py)));
+    }
+  }
+
   // The camera: an orbit on the title, the player's eyes in a round, falling when they fall.
   const fp = played || (state !== 'title' && state !== 'help');
   if (!fp) {
@@ -4395,9 +4444,8 @@ function draw(dt, alpha = 1) {
     recoil = damp(recoil, 0, 16, live);
     const bob = !reducedMotion.matches && moving && grounded && dashT <= 0 && state === 'playing' ? Math.sin(walkT * 10) * 0.05 * (1 - adsK * 0.7) : 0;
     landT = Math.max(0, landT - live * 4);
-    const ix = ppx + (px - ppx) * alpha, iy = ppy + (py - ppy) * alpha, iz = ppz + (pz - ppz) * alpha;
     roll = reducedMotion.matches ? 0 : damp(roll, -strafeIn * 0.02 - turnVel * 0.01 + deathT * 0.3, 8, dt);
-    camera.position.set(ix, EYE + iy + bob - deathT * 1.1 - Math.sin(landT * Math.PI) * 0.12, iz);
+    camera.position.set(hx, EYE + hy + bob - deathT * 1.1 - Math.sin(landT * Math.PI) * 0.12, hz);
     camera.rotation.set(pitch + recoil * 0.012 - deathT * 0.3, yaw, roll);
     fov = damp(fov, (dashT > 0 && !reducedMotion.matches ? cfg.fov + 13 : cfg.fov) * (1 - adsK * 0.38), 14, dt);    // aiming down sights zooms in
   }
@@ -4408,6 +4456,8 @@ function draw(dt, alpha = 1) {
     camera.updateProjectionMatrix();
   }
 
+  // Project HUD markers with the latest aim, before the renderer runs.
+  camera.updateMatrixWorld();
   updateTurnBlur(dt);
   updateSpace();
 
@@ -4436,13 +4486,15 @@ function draw(dt, alpha = 1) {
   coils.emissive.copy(overcharged ? AMMO_COLORS.yellow : weapon ? AMMO_COLORS[weapon] : AMMO_COLORS.accent);
   for (const k in gunMods) gunMods[k].visible = weapon === k;
   stormSpin.rotation.z += live * (2 + heat * 28);
-  muzzleT = Math.max(0, muzzleT - live * 18);
+  // The railgun extends beyond the standard barrel.
+  muzzleFlash.position.z = weapon === 'rail' ? -.74 : -.66;
   muzzleFlash.visible = muzzleT > 0;
   muzzleFlash.scale.setScalar(0.6 + muzzleT * (0.6 + visualRandom() * 0.6));
   muzzleFlash.rotation.z = visualRandom() * 3;
   coils.emissiveIntensity = (DARK ? 0.5 : 0.2) + heat * (DARK ? 3 : 1) + (overcharged ? (DARK ? 0.8 : 0.4) : 0);
-  if (muzzleT > 0) muzzlePoint(muzzleLight.position);
+  drawTracers(live);
   muzzleLight.intensity = muzzleT * 20;
+  muzzleT = Math.max(0, muzzleT - live * 18);
 
   // HUD. Each value is written only when it changes, so the page skips layout work it does not need.
   if (stats) {
@@ -4533,7 +4585,7 @@ function draw(dt, alpha = 1) {
   // Hit, it glitches: split colours and a jolt.
   const playing = state === 'playing' && phase !== 'upgrade';
   {
-    const hx = ppx + (px - ppx) * alpha, hy = ppy + (py - ppy) * alpha, hz = ppz + (pz - ppz) * alpha, inv = 1 / Math.max(dt, 1e-3);
+    const inv = 1 / Math.max(dt, 1e-3);
     const lat = playing && dt > 0 ? ((hx - hudLX) * Math.cos(yaw) - (hz - hudLZ) * Math.sin(yaw)) * inv : 0;
     const up = playing && dt > 0 ? (hy - hudLY) * inv : 0;
     hudLX = hx; hudLY = hy; hudLZ = hz;
@@ -5013,6 +5065,7 @@ $('best').textContent = best === null ? '—' : formatScore(best);
 
 function show(next) {
   wakeDisplay();
+  clearTrigger();
   if (next === 'paused' && state === 'playing') SFX.pause();
   if (state === 'paused' && next === 'playing') SFX.resume();
   state = next;
@@ -5066,6 +5119,12 @@ function frame() {
     show('paused');
   } else {
     _accumulator += dt;
+    // A quick tap must survive release until the game has sampled it. On
+    // high-refresh displays a frame can arrive before the next physics tick.
+    // Deliver a ready shot now, accounting for the substep in its cooldown.
+    if (_accumulator < STEP && firePressed && phase !== 'upgrade' && ammo > 0 &&
+        fireCool <= 0 && canShoot() && !wasPressed('reload')) fireRound(_accumulator);
+    const stepped = _accumulator >= STEP;
     for (let steps = 0; _accumulator >= STEP && steps < 12 && state === 'playing'; steps++) {
       _inStep = true;
       update(STEP);
@@ -5073,6 +5132,8 @@ function frame() {
       _stepPressed.clear();
       _accumulator -= STEP;
     }
+    // Don't bank clicks made during cooldown or reload for later frames.
+    if (stepped) firePressed = false;
   }
   if (state !== 'playing') { _accumulator = 0; _stepPressed.clear(); }
   _pressed.clear();

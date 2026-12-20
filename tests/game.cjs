@@ -19,6 +19,65 @@ function harness() {
     window.dispatchEvent(new KeyboardEvent('keyup', { code, key }));
   }
   const steps = n => { for (let i = 0; i < n && state === 'playing'; i++) update(STEP); };
+  function checkFiring() {
+    const button = (type, button = 0) => renderer.domElement.dispatchEvent(
+      new MouseEvent(type, { button, bubbles: true }));
+    const tap = () => { button('mousedown'); button('mouseup'); };
+    const down = (code, key) => window.dispatchEvent(new KeyboardEvent('keydown', { code, key }));
+    const up = (code, key) => window.dispatchEvent(new KeyboardEvent('keyup', { code, key }));
+    const muzzle = new THREE.Vector3(), point = new THREE.Vector3();
+    function verifyBeam(t, end) {
+      muzzleFlash.getWorldPosition(muzzle);
+      check(t.mesh.visible && point.set(0, 0, -.5).applyMatrix4(t.mesh.matrixWorld).distanceTo(muzzle) < 1e-5, 'tracer leaves barrel');
+      check(point.set(0, 0, .5).applyMatrix4(t.mesh.matrixWorld).distanceTo(end) < 1e-5, 'fixed impact');
+      check(muzzleLight.position.distanceTo(muzzle) < 1e-5, 'muzzle light');
+    }
+    _accumulator = 0;
+    const before = shots, rounds = ammo, time = runTime;
+    tap();
+    tick(STEP / 2);
+    check(shots === before + 1 && ammo === rounds - 1 && runTime === time, 'substep mouse tap');
+    const beam = tracers.find(t => t.mesh.visible), end = beam.end.clone();
+    verifyBeam(beam, end);
+    tap();
+    tick(STEP / 2);
+    check(shots === before + 1, 'tap respects cooldown');
+    steps(18);
+    check(shots === before + 1, 'no delayed repeat');
+    down('KeyF', 'f'); up('KeyF', 'f');
+    tick();
+    check(shots === before + 2, 'short keyboard tap');
+    steps(18);
+    tap();
+    key('Escape');
+    key('Escape');
+    tick();
+    check(shots === before + 2, 'pause discards pending tap');
+    button('mousedown');
+    tick();
+    steps(16);
+    button('mouseup');
+    check(shots === before + 4, 'held fire repeats');
+    tick();  // Present the last held shot before checking the next burst.
+    down('KeyD', 'd');
+    button('mousedown', 2);
+    for (const kind of [null, 'scatter', 'rail', 'storm']) {
+      if (kind) equip(kind);
+      steps(40);
+      tap();
+      tick();
+      const active = tracers.filter(t => t.mesh.visible && t.mat.opacity === 1);
+      check(active.length === (W()?.pellets ?? 1), 'shot count ' + kind);
+      const endpoints = active.map(t => t.end.clone());
+      const start = muzzleFlash.getWorldPosition(new THREE.Vector3());
+      document.dispatchEvent(new MouseEvent('mousemove', { movementX: 14, movementY: -5 }));
+      tick();
+      active.forEach((t, i) => verifyBeam(t, endpoints[i]));
+      check(start.distanceTo(muzzle) > .001, 'muzzle moved ' + kind);
+    }
+    up('KeyD', 'd');
+    button('mouseup', 2);
+  }
   window.runChecks = stage => {
     check(state === 'title', 'expected title');
     if (stage === 'round' || stage === 'reload') {
@@ -183,6 +242,7 @@ function harness() {
     turn();
     check(!blurPass.enabled, 'blur off');
     cfg.blur = level;
+    checkFiring();
     lock(null);
     lockLostAt -= 100;
     tick();
