@@ -362,7 +362,7 @@
 </div></div>
 
 <div id="over" class="screen"><div>
-  <h1 id="over-title">GAME OVER</h1>
+  <h1>TERMINATED</h1>
   <p id="over-detail"></p>
   <p id="over-best" class="key"></p>
   <p id="over-stats" class="dim"></p>
@@ -415,7 +415,6 @@ const PALETTE = themed({
   background: '#1a1b26', foreground: '#a9b1d6', accent: '#7aa2f7', muted: '#414868',
   red: '#f7768e', green: '#9ece6a', yellow: '#e0af68', blue: '#7aa2f7', magenta: '#ad8ee6', cyan: '#449dab', orange: '#eb927b',
 });
-const BEST_IS = 'higher';                 // 'lower' for times and move counts: then only a won round can set it
 const formatScore = value => Math.floor(value).toLocaleString();
 
 // =============================================================================
@@ -504,7 +503,7 @@ addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
-  if (typeof resized === 'function') resized();
+  resized();
 });
 
 // Keys. isHeld() is what is down now. wasPressed() is what went down since it was last asked: once per
@@ -580,16 +579,7 @@ let state = 'title', score = 0, best = saved.get('best', null), shake = 0;
 let _helpFrom = 'title';
 
 // =============================================================================
-// THE GAME — replace this whole section with your game, keeping its shape:
-//   build()            once, at load: meshes, materials, lights, anything reused
-//   reset()            before every round: put everything back to the start
-//   update(dt)         every fixed step while playing: input, movement, rules
-//   draw(dt, alpha)    optional, every frame in every state: animation and effects that change no rules
-//   resized()          optional, at load and when the window changes: fit the camera
-//   screenInput(code)  optional, keys on the title and end screens; return true to keep a key from starting
-//   score              what the HUD shows; set it as the game goes
-//   random()           use instead of Math.random(), so #seed=1 plays the same round every time
-//   endRound(won, { title, detail })   call when the round is lost (false) or won (true)
+// GAME
 // =============================================================================
 // Separate streams keep sound and frame-dependent effects from advancing gameplay.
 function effectStream(seed) {
@@ -2061,7 +2051,6 @@ function build() {
     if (locked() || !canvas.requestPointerLock) return;
     try { canvas.requestPointerLock()?.catch?.(() => {}); } catch {}
   };
-  ui.lock = lock;
   ui.locked = locked;
   canvas.addEventListener('mousedown', event => {
     if (state === 'help' || state === 'paused' || (state === 'playing' && phase === 'upgrade')) return;
@@ -3398,7 +3387,7 @@ function die() {
     (rank <= 8 && runs.length > 1 ? ` · #${rank} of your runs` : '');
   mouseFire = false;
   if (ui.locked()) document.exitPointerLock();
-  endRound(false, { title: 'TERMINATED', detail: `Fell in sector ${sector} with ${fmt(score)} points` });
+  endRound();
 }
 
 function fireNova() {
@@ -3614,7 +3603,6 @@ function updateTrail(e) {
 
 // ---- each enemy's behaviour: one small function per type, so each stays fast ------------
 function aiSniper(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
-  let ax = 0, az = 0;           // where it wants to go, as a velocity
   // Keeps its distance, then aims a laser for a long beat. For the last moment it stops
   // tracking, so whoever keeps moving (or dashes) is never hit.
   const AIM = 1.6, LOCK = 0.45;
@@ -3634,7 +3622,8 @@ function aiSniper(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
   } else {
     if ((e.sideT -= dt) <= 0) { e.side *= -1; e.sideT = 2 + random() * 2; }
     const want = dist > 26 ? 1 : dist < 16 ? -1 : 0;
-    ax = nx * want * e.speed - nz * e.side * e.speed * 0.5; az = nz * want * e.speed + nx * e.side * e.speed * 0.5;
+    const ax = nx * want * e.speed - nz * e.side * e.speed * 0.5;
+    const az = nz * want * e.speed + nx * e.side * e.speed * 0.5;
     e.vx = damp(e.vx, ax, 4, dt); e.vz = damp(e.vz, az, 4, dt);
     e.fireT -= dt * rate;
     if (e.fireT <= 0) {
@@ -3646,13 +3635,13 @@ function aiSniper(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
   }
 }
 function aiBulwark(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
-  let ax = 0, az = 0;           // where it wants to go, as a velocity
   // Turns slowly behind its shield and closes in, firing bursts over it.
   let turn = Math.atan2(-dx, -dz) - e.face;
   turn = Math.atan2(Math.sin(turn), Math.cos(turn));
   e.face += clamp(turn, -1.1 * dt, 1.1 * dt);
   const go = dist > 8 ? 1 : dist < 5 ? -0.5 : 0;
-  ax = nx * go * e.speed; az = nz * go * e.speed;
+  const ax = nx * go * e.speed;
+  const az = nz * go * e.speed;
   e.vx = damp(e.vx, ax, 3, dt); e.vz = damp(e.vz, az, 3, dt);
   e.fireT -= dt * rate;
   e.charge = e.volleys === 0 && e.fireT < 0.5 ? 1 - Math.max(0, e.fireT) / 0.5 : 0;
@@ -3664,7 +3653,7 @@ function aiBulwark(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
     } else e.fireT = 0.25;
   }
 }
-function aiThumper(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
+function aiThumper(e, dt, n, rate, shotSpeed, dx, dz, dist) {
   // Rushes to the player's side almost at once, charges, and blasts a ring along the floor that
   // only a jump (or a dash) avoids. Then it stands spent for a moment, open to fire, and comes again.
   const d = e.def, enraged = d.boss && e.hp < e.maxHp * 0.5, T = d.chargeT * (enraged ? 0.75 : 1);
@@ -3754,20 +3743,20 @@ function aiCrawler(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
 }
 const BITE_R = 2.1, BITE_WIND = 0.3;
 function aiDrone(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
-  let ax = 0, az = 0;           // where it wants to go, as a velocity
   // A quiet passing motor makes the otherwise silent drones locatable.
   if (cfg.spatial !== ORIGINAL && dist < 10 && (e.t + e.phase) % 1 < dt && due('hover', .23)) {
     enemySound(e, SFX.hover);
   }
   const wob = Math.sin(e.t * 2.2 + e.phase) * 2.4;
-  ax = nx * e.speed - nz * wob; az = nz * e.speed + nx * wob;
+  const ax = nx * e.speed - nz * wob;
+  const az = nz * e.speed + nx * wob;
   e.vx = damp(e.vx, ax, 3, dt); e.vz = damp(e.vz, az, 3, dt);
 }
 function aiGunner(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
-  let ax = 0, az = 0;           // where it wants to go, as a velocity
   if ((e.sideT -= dt) <= 0) { e.side *= -1; e.sideT = 2 + random() * 2.5; }
   const want = dist > 15 ? 1 : dist < 9 ? -1 : 0;
-  ax = nx * want * e.speed - nz * e.side * e.speed * 0.6; az = nz * want * e.speed + nx * e.side * e.speed * 0.6;
+  const ax = nx * want * e.speed - nz * e.side * e.speed * 0.6;
+  const az = nz * want * e.speed + nx * e.side * e.speed * 0.6;
   e.vx = damp(e.vx, ax, 4, dt); e.vz = damp(e.vz, az, 4, dt);
   e.fireT -= dt * rate;
   const sees = canSee(e, 2.0, dt);
@@ -3785,10 +3774,10 @@ function aiGunner(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
   }
 }
 function aiCharger(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
-  let ax = 0, az = 0;           // where it wants to go, as a velocity
   e.modeT += dt;
   if (e.mode === 'approach') {
-    ax = nx * e.speed; az = nz * e.speed;
+    const ax = nx * e.speed;
+    const az = nz * e.speed;
     e.vx = damp(e.vx, ax, 4, dt); e.vz = damp(e.vz, az, 4, dt);
     e.dirX = nx; e.dirZ = nz;
     if (e.modeT > 1.5 && dist < 13 && lineOfSight(e.x, 1, e.z, px, py + 1, pz)) {
@@ -3812,8 +3801,8 @@ function aiCharger(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
   }
 }
 function aiBrute(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
-  let ax = 0, az = 0;           // where it wants to go, as a velocity
-  ax = nx * e.speed; az = nz * e.speed;
+  const ax = nx * e.speed;
+  const az = nz * e.speed;
   e.vx = damp(e.vx, ax, 2, dt); e.vz = damp(e.vz, az, 2, dt);
   e.fireT -= dt * rate * 0.45;
   e.charge = e.fireT < 0.8 ? 1 - Math.max(0, e.fireT) / 0.8 : 0;
@@ -3826,9 +3815,6 @@ function aiBrute(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
     enemySound(e, SFX.bruteRing);
     e.fireT = 5;
   }
-}
-function aiBoss(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
-  updateBoss(e, dt, nx, nz, dist, rate, shotSpeed);
 }
 const AI = { sniper: aiSniper, bulwark: aiBulwark, thumper: aiThumper, thumperBoss: aiThumper, turret: aiTurret, crawler: aiCrawler, drone: aiDrone, gunner: aiGunner, charger: aiCharger, brute: aiBrute, boss: aiBoss };
 
@@ -3863,7 +3849,7 @@ function clearSpotNear(x0, z0) {
 }
 
 const BOSS_CYCLE = ['fan', 'wall', 'spiral', 'turrets', 'fan', 'summon', 'wall', 'spiral'];
-function updateBoss(e, dt, nx, nz, dist, rate, shotSpeed) {
+function aiBoss(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
   const enraged = e.hp < e.maxHp * 0.5;
   e.orb += dt * (enraged ? 0.4 : 0.25);
   const tx = Math.sin(e.orb) * 8, tz = -5 + Math.cos(e.orb * 1.3) * 5;
@@ -5242,7 +5228,7 @@ function show(next) {
   }
   state = next;
   if (next === 'help') renderSettings();
-  for (const id of ['title', 'paused', 'over', 'help']) $(id).classList.toggle('show', id === next || (id === 'over' && next === 'won'));
+  for (const id of ['title', 'paused', 'over', 'help']) $(id).classList.toggle('show', id === next);
 }
 
 function startRound() {
@@ -5252,15 +5238,14 @@ function startRound() {
   SFX.confirm();
 }
 
-function endRound(won, { title, detail } = {}) {
+function endRound() {
   if (state !== 'playing') return;
   // A first round that scored nothing sets no best worth cheering.
-  const isBest = BEST_IS === 'lower' ? won && (best === null || score < best) : score > (best ?? 0);
+  const isBest = score > (best ?? 0);
   if (isBest) { best = score; saved.set('best', best); $('best').textContent = formatScore(best); }
-  $('over-title').textContent = title ?? (won ? 'YOU WIN' : 'GAME OVER');
-  $('over-detail').textContent = detail ?? `Score ${formatScore(score)}`;
+  $('over-detail').textContent = `Fell in sector ${sector} with ${fmt(score)} points`;
   $('over-best').textContent = isBest ? 'New best!' : '';
-  show(won ? 'won' : 'over');
+  show('over');
 }
 
 for (const line of document.querySelectorAll('.leave')) line.hidden = history.length <= 1;
@@ -5279,10 +5264,10 @@ function frame() {
   } else if (wasPressed('help') && state !== 'playing') {
     _helpFrom = state;
     show('help');
-  } else if ((state === 'title' || state === 'over' || state === 'won') && wasPressed('pause') && history.length > 1) {
+  } else if ((state === 'title' || state === 'over') && wasPressed('pause') && history.length > 1) {
     history.back();                                      // back to Game Vibes, which opened the game
-  } else if (state === 'title' || state === 'over' || state === 'won') {
-    const kept = typeof screenInput === 'function' && [..._pressed].some(code => screenInput(code));
+  } else if (state === 'title' || state === 'over') {
+    const kept = [..._pressed].some(screenInput);
     if (!kept && (wasPressed('action') || clicked)) startRound();
   } else if (state === 'paused') {
     if (wasPressed('pause')) show('playing');
@@ -5311,7 +5296,7 @@ function frame() {
   _pressed.clear();
   clicked = false;
 
-  if (typeof draw === 'function') draw(dt, _accumulator / STEP);
+  draw(dt, _accumulator / STEP);
   if (score !== lastScore) { lastScore = score; txt($('score'), formatScore(score)); }
   shake = reducedMotion.matches ? 0 : Math.max(0, shake - dt);
   const shakeX = (visualRandom() - 0.5) * shake, shakeY = (visualRandom() - 0.5) * shake;
@@ -5323,7 +5308,7 @@ function frame() {
 }
 
 build();
-if (typeof resized === 'function') resized();
+resized();
 reset();
 renderer.setAnimationLoop(frame);
 </script>
