@@ -24,7 +24,10 @@ function harness() {
     if (stage === 'round' || stage === 'reload') {
       check(cfg.oled === (stage === 'round' ? DARK : !DARK), 'OLED default or saved preference');
       key('Slash', '?');
-      const arrows = [...document.querySelectorAll('.set-val')].map(el => el.getBoundingClientRect().left);
+      check($('controls').hidden && section === 0, 'gameplay settings');
+      key('Tab');
+      check(section === 1 && SETTINGS[setSel].id === 'resolution', 'display settings');
+      const arrows = [...document.querySelectorAll('.set-row:not([hidden]) .set-val')].map(el => el.getBoundingClientRect().left);
       check(Math.max(...arrows) - Math.min(...arrows) < 1, 'settings arrow alignment');
       const row = $('settings').children[SETTINGS.findIndex(d => d.id === 'oled')];
       for (const enabled of [true, false]) {
@@ -40,6 +43,14 @@ function harness() {
         check(!document.body.classList.contains('idle'), 'wake on motion');
       }
       if (cfg.oled !== (stage === 'reload' ? DARK : !DARK)) row.click();
+      key('Tab');
+      check(SETTINGS[setSel].id === 'volume', 'audio settings');
+      key('ArrowUp');
+      check(SETTINGS[setSel].id === 'spatial', 'keyboard stays in section');
+      $('help-tabs').lastElementChild.click();
+      check(!$('controls').hidden && $('options').hidden, 'controls page');
+      key('Tab');
+      check(section === 0, 'cycle settings pages');
       key('Escape');
     }
     key('Space', ' ');
