@@ -19,6 +19,61 @@ function harness() {
     window.dispatchEvent(new KeyboardEvent('keyup', { code, key }));
   }
   const steps = n => { for (let i = 0; i < n && state === 'playing'; i++) update(STEP); };
+  window.checkAudio = async () => {
+    _unlockSound();
+    await _audio.resume();
+    startRound();
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const ended = sources => Promise.all(sources.map(src => new Promise(resolve =>
+      src.addEventListener('ended', resolve, {once:true}))));
+    wallHum(.8, .5);
+    const wallDone = ended(wallTone.sources);
+    updateMusic();
+    check(musicVoices.size && mixer.musicLevel, 'music starts');
+    voice('sine', 440, 440, 1, .1, {at:2});
+    const delayed = ended([[...fxVoices].at(-1).src]);
+    window.dispatchEvent(new Event('blur'));
+    check(state === 'paused' && !wallTone && !mixer.musicLevel && !musicVoices.size, 'pause without a draw');
+    check(fxVoices.size === 2, 'pause motif survives cleanup');
+    await Promise.race([Promise.all([wallDone, delayed]), wait(1000).then(() => check(false, 'sources still running'))]);
+    show('playing');
+    updateMusic();
+    cfg.music = 0;
+    updateMusic();
+    check(!musicVoices.size && fxVoices.size, 'music off preserves effects');
+    cfg.music = 1;
+    for (const mode of [HEADPHONES, ORIGINAL]) {
+      cfg.spatial = mode;
+      const enemy = {active:true, audioGeneration:1, mode:'aim', x:0, z:3, def:{y0:0,y1:3}};
+      attackWarning(enemy, SFX.sniperAim, 1.15);
+      updateSpace();
+      check(warnings.size === 1, 'active sniper warning');
+      enemy.mode = 'approach';
+      updateSpace();
+      check(!warnings.size, 'lost sight cancels aim');
+      attackWarning(enemy, SFX.thumpCharge, false, 1);
+      check(warnings.size === 2, 'layered warning');
+      enemy.audioGeneration++;
+      updateSpace();
+      check(!warnings.size, 'recycled enemy loses its warning');
+    }
+    SFX.die();
+    const previous = [...fxVoices];
+    startRound();
+    check(fxVoices.size && previous.every(v => !fxVoices.has(v)), 'restart replaces death cue');
+    wallHum(.8, 0);
+    updateMusic();
+    _muted = true;
+    setVolume();
+    wallHum(.8, 0);
+    check(!wallTone && !fxVoices.size && !musicVoices.size, 'mute stops all sources');
+    _muted = false;
+    setVolume();
+    SFX.tick();
+    await wait(350);
+    check(!fxVoices.size, 'finished voices released');
+    localStorage.clear();
+  };
   function checkFiring() {
     const button = (type, button = 0) => renderer.domElement.dispatchEvent(
       new MouseEvent(type, { button, bubbles: true }));
@@ -357,7 +412,7 @@ function harness() {
     const file = path.join(dir, 'index.html');
     fs.writeFileSync(file, html.replace('renderer.setAnimationLoop(frame);', () => '(' + harness + ')();'));
     browser = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/chromium',
-      args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
+      args: ['--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
     const errors = [];
     for (const [width, height, light] of [[1260, 540, false], [420, 720, true]]) {
       const page = await browser.newPage({ viewport: { width, height } });
@@ -368,6 +423,10 @@ function harness() {
       const url = pathToFileURL(file).href + '#palette=' + encodeURIComponent(JSON.stringify(palette));
       const run = stage => page.evaluate(stage => window.runChecks(stage), stage);
       await page.goto(url);
+      if (!light) {
+        await page.evaluate(() => window.checkAudio());
+        await page.reload();
+      }
       console.log(await run('round'));
       await page.reload();
       await run('reload');
