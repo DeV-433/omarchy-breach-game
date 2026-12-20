@@ -42,6 +42,15 @@ function harness() {
     }
     key('Space', ' ');
     check(state === 'playing', 'start');
+    if (stage === 'round' || stage === 'reload') {
+      const native = stage === 'round';
+      check(cfg.resolution === (native ? 1 : 0), 'Native default or saved Dynamic choice');
+      for (let i = 0; i < 60; i++) adaptResolution(.04);
+      check(scaleIndex === (native ? 0 : 2), 'sustained slow frames');
+      const ratio = Math.min(devicePixelRatio, 2) * (native ? 1 : .75);
+      check(renderer.domElement.width === Math.floor(innerWidth * ratio), '3D buffer width');
+      if (composer) check(composer.readBuffer.width === innerWidth * ratio, 'HDR buffer width');
+    }
     const shift = cfg.oled && !reducedMotion.matches;
     check(getComputedStyle($('hud')).animationName === (shift ? 'hudShift' : 'none'), 'HUD motion');
     check(getComputedStyle($('crosshair')).translate === 'none', 'fixed aim');
@@ -112,6 +121,8 @@ function harness() {
     const canvas = renderer.domElement;
     check(canvas.clientWidth === innerWidth && canvas.clientHeight === innerHeight, 'canvas fit');
     check(!renderer.getContext().isContextLost(), 'WebGL context');
+    // Native cycles to Dynamic. Verify that choice after the next page load.
+    changeSetting(SETTINGS.findIndex(d => d.id === 'resolution'), 1);
     return { width: innerWidth, height: innerHeight, geometries: renderer.info.memory.geometries };
   };
 }
