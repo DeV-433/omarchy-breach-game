@@ -232,6 +232,22 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
   }
+  /* Leave the reticle, hit indicators and urgent warnings at their aim point. */
+  body.oled :is(#hud, #bottom, #fps) { opacity: .84; }
+  @media (prefers-reduced-motion: no-preference) {
+    body.oled :is(#hud, #bottom, #fps) { animation: hudShift 240s steps(3) infinite; }
+  }
+  @keyframes hudShift {
+    0%, 100% { translate: 0 -3px; }
+    25% { translate: 3px 0; }
+    50% { translate: 0 3px; }
+    75% { translate: -3px 0; }
+  }
+  body.idle::after {
+    content: ''; position: fixed; inset: 0; pointer-events: none;
+    background: black; opacity: .75; animation: dimMenu 2s ease-in;
+  }
+  @keyframes dimMenu { from { opacity: 0; } }
 </style>
 <!-- three.js 0.180 and its bloom passes, as one global THREE. Game Vibes keeps
      three.min.js beside the games, since a page opened from a file can load a
@@ -1093,9 +1109,10 @@ const SETTINGS = [
   { id: 'bloom',      label: 'Bloom glow',        bool: true },
   // Preserve stored indices (0 dynamic, 1 native, 2 fixed) while cycling in display order.
   { id: 'resolution', label: '3D resolution',     options: ['Dynamic', 'Native', '75% Res'], order: [0, 2, 1] },
+  { id: 'oled',       label: 'OLED mode',         bool: true },
   { id: 'fps',        label: 'Show FPS',          bool: true },
 ];
-const cfg = { sens: saved.get('sens', 0.0022) / 0.0022, invert: false, fov: 75, volume: 1, music: 1, spatial: HEADPHONES, shake: 1, difficulty: 1, autoReload: true, bloom: true, resolution: 0, fps: false };
+const cfg = { sens: saved.get('sens', 0.0022) / 0.0022, invert: false, fov: 75, volume: 1, music: 1, spatial: HEADPHONES, shake: 1, difficulty: 1, autoReload: true, bloom: true, oled: DARK, resolution: 0, fps: false };
 {
   const s = saved.get('settings', null);
   if (s && typeof s === 'object') for (const d of SETTINGS) {
@@ -1167,7 +1184,15 @@ let lwTex = null;        // the Warden's laser walls
 const quakes = [];        // shockwave rings rolling across the floor
 let stormSpin;
 const instancePose = new THREE.Matrix4();
-let boltCores, boltHalos, bloomPass;
+let boltCores, boltHalos, bloomPass, floorMaterial, repaintDistrict;
+let lastActivity = performance.now();
+function wakeDisplay() {
+  lastActivity = performance.now();
+  document.body.classList.remove('idle');
+}
+for (const event of ['keydown', 'pointerdown', 'pointermove', 'wheel', 'focus']) {
+  window.addEventListener(event, wakeDisplay, { passive: true });
+}
 let particles, pPos, pCol, pBase, pVel, pLife, pMax, pNext = 0, pAliveT = 0;   // pAliveT: no spark outlives it
 const P_MAX = 1600;
 let novaRing, novaShell, novaT = 0, novaX = 0, novaZ = 0;
@@ -1191,16 +1216,18 @@ function surface(w, h, paint, repeat = 1) {
 function district() {
   const p = PALETTE;
   const blend = (a, b, factor) => mix(a, b, factor).getStyle();
-  const sky = surface(16, 512, (c, w, h) => {
+  function paintSky(c, w, h) {
+    const base = displayBackground();
     const g = c.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, p.background);
-    g.addColorStop(.32, blend(p.background, p.accent, DARK ? .06 : .14));
-    g.addColorStop(.44, blend(p.background, p.magenta, DARK ? .24 : .32));
-    g.addColorStop(.5, blend(p.background, p.orange, .54));
-    g.addColorStop(1, p.background);
+    g.addColorStop(0, base);
+    g.addColorStop(.32, blend(base, p.accent, DARK ? .06 : .14));
+    g.addColorStop(.44, blend(base, p.magenta, DARK ? .24 : .32));
+    g.addColorStop(.5, blend(base, p.orange, .54));
+    g.addColorStop(1, base);
     c.fillStyle = g;
     c.fillRect(0, 0, w, h);
-  });
+  }
+  const sky = surface(16, 512, paintSky);
   scene.add(new THREE.Mesh(new THREE.SphereGeometry(300, 48, 32),
     new THREE.MeshBasicMaterial({map:sky, side:THREE.BackSide, fog:false, depthWrite:false})));
 
@@ -1258,13 +1285,14 @@ function district() {
     c.fillRect(w-18,0,8,h*.35);
   });
 
-  const deck = surface(512,512,(c,w,h) => {
-    c.fillStyle = p.background;
+  function paintDeck(c, w, h) {
+    const base = displayBackground();
+    c.fillStyle = base;
     c.fillRect(0,0,w,h);
     for (let x=0;x<w;x+=256) for (let y=0;y<h;y+=256) {
       const g = c.createLinearGradient(x,y,x+240,y+240);
-      g.addColorStop(0,blend(p.background,p.accent,DARK ? .06 : .16));
-      g.addColorStop(1,p.background);
+      g.addColorStop(0,blend(base,p.accent,DARK ? .06 : .16));
+      g.addColorStop(DARK && cfg.oled ? .72 : 1, base);
       c.fillStyle = g;
       c.fillRect(x+4,y+4,248,248);
       c.fillStyle = p.muted;
@@ -1275,7 +1303,18 @@ function district() {
     c.fillStyle = p.cyan;
     c.fillRect(232,254,48,4);
     c.fillRect(254,232,4,48);
-  }, 5.5);
+  }
+  const deck = surface(512, 512, paintDeck, 5.5);
+  let paintedBlack = DARK && cfg.oled;
+  repaintDistrict = black => {
+    if (paintedBlack === black) return;
+    paintedBlack = black;
+    for (const [texture, paint] of [[sky, paintSky], [deck, paintDeck]]) {
+      const canvas = texture.image;
+      paint(canvas.getContext('2d'), canvas.width, canvas.height);
+      texture.needsUpdate = true;
+    }
+  };
   const tiles = new THREE.Mesh(new THREE.PlaneGeometry(HALF*2,HALF*2),new THREE.MeshBasicMaterial({map:deck}));
   tiles.rotation.x = -Math.PI/2;
   tiles.position.y = .002;
@@ -1352,7 +1391,8 @@ function build() {
   sun.shadow.camera.updateProjectionMatrix();
 
   // Floor: unlit, the page's own colour, with shadows and two grids over it.
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), new THREE.MeshBasicMaterial({ color: PALETTE.background }));
+  floorMaterial = new THREE.MeshBasicMaterial({ color: PALETTE.background });
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), floorMaterial);
   floor.rotation.x = -Math.PI / 2;
   scene.add(floor);
   const shadows = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 2 + 2, HALF * 2 + 2), new THREE.ShadowMaterial({ opacity: DARK ? 0.45 : 0.18 }));
@@ -2369,7 +2409,7 @@ function sizeBuffers() {
 function resized() {
   // Keep both columns and the upgrade choices visible in tiled windows.
   const style = document.documentElement.style;
-  style.setProperty('--help-scale', Math.min(1, innerWidth/1200, innerHeight/740));
+  style.setProperty('--help-scale', Math.min(1, innerWidth/1200, innerHeight/774));
   style.setProperty('--card-scale', Math.min(1, innerWidth/740, innerHeight/420));
   scaleIndex = cfg.resolution === 2 ? 2 : 0;
   sampleTime = sampleFrames = fastWindows = 0;
@@ -2545,6 +2585,7 @@ function sectorCleared() {
 }
 
 function openUpgrade() {
+  wakeDisplay();
   phase = 'upgrade'; upgradeT = 0; sel = 0; pendingChoice = -1;
   const open = UPGRADES.filter(u => (levels[u.id] ?? 0) < u.max && u.id !== 'repair');
   const ammoCards = open.filter(u => u.ammo), options = open.filter(u => !u.ammo);
@@ -4140,6 +4181,8 @@ function draw(dt, alpha = 1) {
   adaptResolution(dt);
   updateMusic();
   const frozen = state === 'paused' || state === 'help' || (state === 'playing' && phase === 'upgrade');
+  const menu = frozen || state !== 'playing';
+  document.body.classList.toggle('idle', cfg.oled && menu && performance.now() - lastActivity >= 60000);
   const live = frozen ? 0 : dt;
   if (state === 'paused') lockLost = false;        // the pause screen already took care of it
   time += live;
@@ -4352,7 +4395,7 @@ function draw(dt, alpha = 1) {
   sty(ui.dmgdir, 'opacity', op(dmgT));
   if (dmgT > 0) sty(ui.dmgdir, 'transform', `rotate(${(-(dmgAngle - yaw) + Math.PI).toFixed(3)}rad)`);
   flashT = Math.max(0, flashT - dt * 2.5);
-  sty(ui.flash, 'opacity', op(flashT * 0.35));
+  sty(ui.flash, 'opacity', op(flashT * (cfg.oled ? .18 : .35)));
   cls(ui.crosshair, 'ads', adsK > 0.5 && state === 'playing');
   const gap = `${((5 + recoil * 5 + (moving ? 2 : 0)) * (1 - adsK * 0.6)).toFixed(1)}px`;
   cssVar(ui.crosshair, '--gap', gap);
@@ -4569,7 +4612,19 @@ function drawRadar() {
 
 // ---- settings: the ? screen ------------------------------------------------------------
 function saveSettings() { saved.set('settings', cfg); applySettings(); }
-function applySettings() { setVolume(); }
+function displayBackground() { return DARK && cfg.oled ? '#000000' : PALETTE.background; }
+function applySettings() {
+  setVolume();
+  document.body.classList.toggle('oled', cfg.oled);
+  const black = DARK && cfg.oled;
+  const base = displayBackground();
+  document.documentElement.style.setProperty('--background', base);
+  if (bloomPass) bloomPass.strength = black ? .46 : .7;
+  scene.background.set(base);
+  scene.fog.color.copy(scene.background);
+  floorMaterial.color.copy(scene.background);
+  repaintDistrict(black);
+}
 function settingText(d) {
   const v = cfg[d.id];
   if (d.id === 'difficulty' && runOn && v !== runDiff) return `${d.options[v]} · NEXT RUN`;
@@ -4632,6 +4687,7 @@ function render() {
 $('best').textContent = best === null ? '—' : formatScore(best);
 
 function show(next) {
+  wakeDisplay();
   if (next === 'paused' && state === 'playing') SFX.pause();
   if (state === 'paused' && next === 'playing') SFX.resume();
   state = next;

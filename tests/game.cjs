@@ -21,8 +21,30 @@ function harness() {
   const steps = n => { for (let i = 0; i < n && state === 'playing'; i++) update(STEP); };
   window.runChecks = stage => {
     check(state === 'title', 'expected title');
+    if (stage === 'round' || stage === 'reload') {
+      check(cfg.oled === (stage === 'round' ? DARK : !DARK), 'OLED default or saved preference');
+      key('Slash', '?');
+      const row = $('settings').children[SETTINGS.findIndex(d => d.id === 'oled')];
+      for (const enabled of [true, false]) {
+        if (cfg.oled !== enabled) row.click();
+        const base = enabled && DARK ? 0 : col(PALETTE.background).getHex();
+        check(scene.background.getHex() === base && scene.fog.color.getHex() === base &&
+          floorMaterial.color.getHex() === base, 'arena palette');
+        if (DARK) check(bloomPass.strength === (enabled ? .46 : .7), 'bloom intensity');
+        lastActivity = performance.now() - 61000;
+        tick();
+        check(document.body.classList.contains('idle') === enabled, 'menu dimming');
+        window.dispatchEvent(new PointerEvent('pointermove'));
+        check(!document.body.classList.contains('idle'), 'wake on motion');
+      }
+      if (cfg.oled !== (stage === 'reload' ? DARK : !DARK)) row.click();
+      key('Escape');
+    }
     key('Space', ' ');
     check(state === 'playing', 'start');
+    const shift = cfg.oled && !reducedMotion.matches;
+    check(getComputedStyle($('hud')).animationName === (shift ? 'hudShift' : 'none'), 'HUD motion');
+    check(getComputedStyle($('crosshair')).translate === 'none', 'fixed aim');
     if (stage === 'reload') {
       check(best >= 1234, 'saved best');
       return;
