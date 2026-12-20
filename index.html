@@ -227,7 +227,7 @@
     padding: 9px 0; border: 0; border-bottom: 2px solid var(--edge); cursor: pointer; }
   #help-tabs button[aria-pressed=true] { color: var(--accent); border-color: currentColor; background: color-mix(in srgb, var(--accent) 12%, transparent); }
   #help [hidden] { display: none; }
-  #settings { display: flex; flex-direction: column; min-height: 240px; }
+  #settings { display: flex; flex-direction: column; min-height: 280px; }
   #help p { font-size: 14px; line-height: 1.45; margin: 12px 0 0; color: var(--ink); }
   #help #setting-hint { min-height: 3em; text-align: left; padding: 10px; background: var(--glass); border-left: 2px solid var(--accent); font-size: 16px; }
   #help table { width: 100%; border-spacing: 8px 3px; font-size: 15px; text-align: left; }
@@ -1147,6 +1147,7 @@ const SETTINGS = [
   { id: 'shake',      label: 'Screen shake',      min: 0, max: 1, step: 0.25, show: v => `${Math.round(v * 100)}%` },
   { id: 'difficulty', label: 'Difficulty',        options: ['EASY', 'NORMAL', 'HARD'] },
   { id: 'autoReload', label: 'Auto reload',       bool: true },
+  { id: 'blur',       label: 'Motion blur',       options: ['Off', 'Low', 'Medium', 'High'] },
   { id: 'bloom',      label: 'Bloom'     ,        bool: true },
   // Preserve stored indices (0 dynamic, 1 native, 2 fixed) while cycling in display order.
   { id: 'resolution', label: '3D resolution',     options: ['Dynamic', 'Native', '75%'], order: [0, 2, 1] },
@@ -1155,7 +1156,7 @@ const SETTINGS = [
 ];
 const sections = [
   ['sens', 'invert', 'difficulty', 'autoReload', 'shake'],
-  ['resolution', 'fov', 'fovFit', 'bloom', 'oled', 'fps'],
+  ['resolution', 'fov', 'fovFit', 'blur', 'bloom', 'oled', 'fps'],
   ['volume', 'music', 'spatial'],
   [], // Controls
 ].map(ids => ids.map(id => SETTINGS.findIndex(d => d.id === id)));
@@ -1169,6 +1170,7 @@ const hints = {
   resolution: ['Adjusts 3D detail to keep play smooth. The HUD stays sharp.', 'Renders the arena at full resolution.', 'Renders at 75% width and height to reduce GPU load.'],
   fov: 'Higher angles show more of the arena and make distant targets smaller.',
   fovFit: ['Fits the view to your window as you resize it.', 'Keeps the same vertical angle at every window size.'],
+  blur: 'Softens the arena while turning. Aiming reduces the effect.',
   bloom: DARK ? 'Adds a soft glow around bright lights.' : 'Glow is available only in dark themes.',
   oled: 'Dims idle menus and softens flashes. Dark themes also get deeper blacks.',
   fps: 'Shows frames per second and the current 3D render scale.',
@@ -1176,7 +1178,7 @@ const hints = {
   music: 'Set to zero to hear only sound effects.',
   spatial: ['Use headphones to hear which direction enemies are coming from.', 'Pan sounds left and right for stereo speakers.', 'Use the original stereo mix.'],
 };
-const cfg = { sens: saved.get('sens', 0.0022) / 0.0022, invert: false, fov: 75, fovFit: 0, volume: 1, music: 1, spatial: HEADPHONES, shake: 1, difficulty: 1, autoReload: true, bloom: true, oled: DARK, resolution: 1, fps: false };
+const cfg = { sens: saved.get('sens', 0.0022) / 0.0022, invert: false, fov: 75, fovFit: 0, volume: 1, music: 1, spatial: HEADPHONES, shake: 1, difficulty: 1, autoReload: true, blur: 1, bloom: true, oled: DARK, resolution: 1, fps: false };
 {
   const s = saved.get('settings', null);
   if (s && typeof s === 'object') for (const d of SETTINGS) {
@@ -1239,6 +1241,11 @@ let bannerT = 0, hitT = 0, dmgT = 0, dmgAngle = 0, flashT = 0, muzzleT = 0, roll
 
 // ---- three.js objects, made once ---------------------------------------------
 const G = {};
+// Only intentional turns contribute, never recoil, screen shake or a spawn reset.
+const turnDelta = new THREE.Vector2(), blurStep = new THREE.Vector2();
+// UV displacement per sample pixel and the radius in render pixels.
+const blurKernel = new THREE.Vector3();
+let blurPass, screenCopy;
 let gunScene, rig, gun, coils, muzzleFlash, muzzleLight, composer, gunMag, ammoStrip, ammoMat;
 const AMMO_COLORS = {};
 let coverMeshes = [], coverEdges = [], halo, halo2, motes, stars;
@@ -1887,6 +1894,7 @@ function build() {
   muzzleFlash.position.set(0, 0.015, -0.66);
   gun.add(muzzleFlash);
 
+  blurPass = createTurnBlur();
   if (DARK) {
     composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
@@ -1898,6 +1906,7 @@ function build() {
     composer.addPass(bloomPass);
     const output = new OutputPass();
     optimizeBloom(bloomPass, output);
+    if (!addOutputBlur(output)) composer.insertPass(blurPass, 1);
     composer.addPass(output);
   }
 
@@ -1937,8 +1946,11 @@ function build() {
   document.addEventListener('mousemove', event => {
     if (!locked() || state !== 'playing' || phase === 'upgrade') return;
     const k = cfg.sens * 0.00165 * (1 - adsK * 0.45);      // slower while zoomed, so aim stays steady
+    const previousPitch = pitch;
     yaw -= event.movementX * k;
     pitch = clamp(pitch - event.movementY * k * (cfg.invert ? -1 : 1), -1.3, 1.3);
+    turnDelta.x -= event.movementX * k;
+    turnDelta.y -= pitch - previousPitch;
   });
   document.addEventListener('pointerlockchange', () => {
     if (locked()) { lockLost = false; return; }
@@ -1986,6 +1998,7 @@ function build() {
   // The bloom pipeline draws into an off-screen target, whose shaders differ from the screen's:
   // without this, the first shots, drops and enemies each stalled a frame while theirs compiled.
   if (composer) composer.render();
+  blurPass.enabled = false;
   for (const o of hidden) o.visible = false;
   // The arena root stays at identity. Update visible branches ourselves so
   // inactive pools don't recompute world transforms for every child.
@@ -2467,6 +2480,7 @@ let recoveryWindows = 4, testingRaise = false;
 
 function sizeBuffers() {
   const ratio = Math.min(devicePixelRatio, 2) * renderScales[scaleIndex];
+  releaseScreenCopy();
   if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
   if (composer) {
     composer.setPixelRatio(ratio);
@@ -2756,6 +2770,7 @@ function updatePlayer(dt) {
   const turn = (isHeld('turnLeft') ? 1 : 0) - (isHeld('turnRight') ? 1 : 0);
   turnVel = damp(turnVel, turn * 2.8, 12, dt);
   yaw += turnVel * dt;
+  if (Math.abs(turnVel) > .001) turnDelta.x += turnVel * dt;
   const f = (isHeld('up') ? 1 : 0) - (isHeld('down') ? 1 : 0), s = (isHeld('right') ? 1 : 0) - (isHeld('left') ? 1 : 0);
   strafeIn = s;
   const sy = Math.sin(yaw), cy = Math.cos(yaw);
@@ -4393,6 +4408,7 @@ function draw(dt, alpha = 1) {
     camera.updateProjectionMatrix();
   }
 
+  updateTurnBlur(dt);
   updateSpace();
 
   // The gun, following the eyes with a little sway and kick.
@@ -4710,6 +4726,7 @@ function displayBackground() { return DARK && cfg.oled ? '#000000' : PALETTE.bac
 function applySettings() {
   gameplayZoom = viewZoom(camera.aspect, cfg.fov, cfg.fovFit);
   setVolume();
+  if (!cfg.blur || (composer && cfg.bloom)) releaseScreenCopy();
   document.body.classList.toggle('oled', cfg.oled);
   const black = DARK && cfg.oled;
   const base = displayBackground();
@@ -4742,7 +4759,7 @@ function changeSetting(i, dir) {
   SFX.tick(dir > 0 ? 1 : 0);
 }
 function sizeHelp() {
-  const height = sections[section].length ? 510 : 620;
+  const height = sections[section].length ? 560 : 620;
   $('help').style.setProperty('--help-scale', Math.min(1, innerWidth / 570, innerHeight / height));
 }
 function selectSection(index) {
@@ -4781,7 +4798,9 @@ function renderSettings() {
   });
   if (rows.length) {
     const id = SETTINGS[setSel].id, hint = hints[id];
-    $('setting-hint').textContent = Array.isArray(hint) ? hint[cfg[id]] : hint;
+    $('setting-hint').textContent = id === 'blur' && reducedMotion.matches
+      ? 'Motion blur is disabled by your reduced motion preference.'
+      : Array.isArray(hint) ? hint[cfg[id]] : hint;
   }
 }
 function helpInput() {
@@ -4798,6 +4817,157 @@ function helpInput() {
   if (dir) changeSetting(setSel, dir);
   else if (wasPressed('action')) changeSetting(setSel, 1);
   return false;
+}
+
+// Sample along the turn in both directions, tapering toward the ends.
+const blurFilter = `
+  uniform vec3 kernel;
+  vec3 turnSample(sampler2D arena, vec2 uv, vec3 center) {
+    vec4 tap = texture2D(arena, uv);
+    #ifdef MASK_GUN
+      if (tap.a < 0.99) return center;
+    #endif
+    return tap.rgb;
+  }
+  vec3 filterTurn(sampler2D arena, vec2 uv, vec3 center) {
+    vec2 p = uv - 0.5;
+    vec2 d = kernel.xy * mix(0.35, 1.0, smoothstep(0.0, 0.09, dot(p,p)));
+    // Half-pixel offsets let linear filtering combine adjacent texels.
+    vec3 c = center;
+    float total = 1.0;
+    #pragma unroll_loop_start
+    for (int i = 0; i < 6; i++) {
+      if (kernel.z > float(UNROLLED_LOOP_INDEX) * 2.0) {
+        float dist = float(UNROLLED_LOOP_INDEX) * 2.0 + 1.5;
+        float w = 1.0 - float(UNROLLED_LOOP_INDEX) * 2.0 / kernel.z;
+        vec2 offset = d * dist;
+        c += (turnSample(arena, uv+offset, center) + turnSample(arena, uv-offset, center)) * w;
+        total += 2.0 * w;
+      }
+    }
+    #pragma unroll_loop_end
+    return c / total;
+  }`;
+
+// Reuse the HDR output read. Tag the weapon in the otherwise unused alpha
+// channel so neither its pixels nor its silhouette get smeared into the arena.
+function addOutputBlur(output) {
+  const sample = 'gl_FragColor = texture2D( tDiffuse, vUv );';
+  const shader = output.material.fragmentShader;
+  if (THREE.REVISION !== '180' || !shader.includes(sample) || !shader.includes('void main()')) return false;
+  const masked = new Set();
+  gun.traverse(o => {
+    const m = o.material;
+    if (!m || m.transparent) return;
+    masked.add(m);
+    m.blendSrc = THREE.OneFactor;
+    m.blendDst = m.blendSrcAlpha = m.blendDstAlpha = THREE.ZeroFactor;
+  });
+  // Never write the mask to the browser canvas when bloom is switched off.
+  let masking = false;
+  gunScene.onBeforeRender = renderer => {
+    const offscreen = renderer.getRenderTarget() !== null;
+    if (offscreen === masking) return;
+    masking = offscreen;
+    for (const m of masked) m.blending = masking ? THREE.CustomBlending : THREE.NormalBlending;
+  };
+  output.uniforms.kernel = { value: blurKernel };
+  output.material.fragmentShader = shader
+    .replace('void main()', '#define MASK_GUN\n' + blurFilter + '\nvoid main()')
+    .replace(sample, sample + `
+      if (kernel.z > 0.0 && gl_FragColor.a > 0.5)
+        gl_FragColor.rgb = filterTurn(tDiffuse, vUv, gl_FragColor.rgb);
+      gl_FragColor.a = 1.0;`);
+  return true;
+}
+
+function releaseScreenCopy() {
+  if (!screenCopy) return;
+  screenCopy.dispose();
+  screenCopy = null;
+}
+
+function createTurnBlur() {
+  const uniforms = { arena: { value: null }, kernel: { value: blurKernel } };
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1,-1,0, 3,-1,0, -1,3,0], 3));
+  const triangle = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
+    uniforms, depthTest: false, depthWrite: false,
+    vertexShader: `
+      varying vec2 uvScreen;
+      void main() {
+        uvScreen = position.xy * 0.5 + 0.5;
+        gl_Position = vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      uniform sampler2D arena;
+      varying vec2 uvScreen;
+      ${blurFilter}
+      void main() {
+        gl_FragColor = vec4(filterTurn(arena, uvScreen, texture2D(arena, uvScreen).rgb), 1.0);
+      }`
+  }));
+  triangle.frustumCulled = false;
+  // Compile the direct path before the first turn without allocating a copy.
+  renderer.compile(triangle, camera);
+  return {
+    enabled: true, needsSwap: true, setSize() {},
+    render(renderer, target, source) {
+      uniforms.arena.value = source.texture;
+      renderer.setRenderTarget(target);
+      renderer.render(triangle, camera);
+    },
+    drawScreen() {
+      // Preserve the direct path's multisampled image without rendering the arena twice.
+      if (!screenCopy) {
+        const { width, height } = renderer.domElement;
+        screenCopy = new THREE.WebGLRenderTarget(width, height, { depthBuffer: false });
+      }
+      const gl = renderer.getContext();
+      const { width, height } = screenCopy;
+      renderer.setRenderTarget(screenCopy);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      renderer.setRenderTarget(null);
+      uniforms.arena.value = screenCopy.texture;
+      renderer.render(triangle, camera);
+    }
+  };
+}
+
+function updateTurnBlur(dt) {
+  const turning = turnDelta.x !== 0 || turnDelta.y !== 0;
+  if (!turning && blurStep.x === 0 && blurStep.y === 0) return;
+  if (!cfg.blur || reducedMotion.matches || state !== 'playing' || phase === 'upgrade' || dt <= 0) {
+    blurStep.set(0, 0);
+  } else {
+    // Convert angular velocity to UV distance. Clamp flicks before smoothing
+    // so a single fast mouse event cannot leave a long trail.
+    const shutter = cfg.blur * .0032 * (1 - .8 * adsK) / Math.max(dt, 1/240);
+    const projection = camera.projectionMatrix.elements;
+    turnDelta.x *= Math.cos(pitch) * projection[0] * .5 * shutter;
+    turnDelta.y *= projection[5] * .5 * shutter;
+    const length = Math.hypot(turnDelta.x * camera.aspect, turnDelta.y);
+    // At most two pairs per level, even on high-DPI screens. Keep ADS
+    // steadier even when a flick would otherwise saturate the radius.
+    const limit = cfg.blur * Math.min(.009, 4 / renderer.domElement.height) * (1 - .6 * adsK);
+    if (length > limit) turnDelta.multiplyScalar(limit / length);
+    blurStep.lerp(turnDelta, 1 - Math.exp(-dt * (turning ? 65 : 38)));
+  }
+  turnDelta.set(0, 0);
+  const { width, height } = renderer.domElement;
+  const radius = Math.hypot(blurStep.x * width, blurStep.y * height);
+  blurPass.enabled = radius > .5;
+  if (blurPass.enabled) {
+    // Fade the final pixel of motion on the CPU, once per frame.
+    const scale = THREE.MathUtils.smoothstep(radius, .5, 1.5) / Math.max(1.5, radius);
+    blurKernel.set(blurStep.x * scale, blurStep.y * scale, radius);
+  } else {
+    // Accumulate slow turns across high-refresh frames, but never carry
+    // residual motion from a stopped turn into the next one.
+    if (!turning) blurStep.set(0, 0);
+    blurKernel.set(0, 0, 0);
+  }
 }
 
 // three.js r180 adds bloom into the HDR scene, then reads it back for sRGB
@@ -4828,6 +4998,7 @@ function render() {
   if (composer && cfg.bloom) { composer.render(); return; }
   renderer.autoClear = true;
   renderer.render(scene, camera);
+  if (blurPass.enabled) blurPass.drawScreen();
   if (!gun.visible) return;
   renderer.autoClear = false;
   renderer.clearDepth();

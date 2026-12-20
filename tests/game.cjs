@@ -29,6 +29,9 @@ function harness() {
       check(section === 1 && SETTINGS[setSel].id === 'resolution', 'display settings');
       const arrows = [...document.querySelectorAll('.set-row:not([hidden]) .set-val')].map(el => el.getBoundingClientRect().left);
       check(Math.max(...arrows) - Math.min(...arrows) < 1, 'settings arrow alignment');
+      const blurRow = $('settings').children[SETTINGS.findIndex(d => d.id === 'blur')];
+      check(cfg.blur === (stage === 'round' ? 1 : 2) && !blurRow.hidden, 'default and saved blur');
+      blurRow.querySelector(stage === 'round' ? 'button:last-child' : 'button:first-child').click();
       const row = $('settings').children[SETTINGS.findIndex(d => d.id === 'oled')];
       for (const enabled of [true, false]) {
         if (cfg.oled !== enabled) row.click();
@@ -127,6 +130,59 @@ function harness() {
     lock(null);
     lock(renderer.domElement);
     check(!lockLost, 'quick recapture should cancel pending pause');
+    const turn = () => {
+      document.dispatchEvent(new MouseEvent('mousemove', { movementX: 50, movementY: -12 }));
+      updateTurnBlur(1/60);
+    };
+    turn();
+    check(blurPass.enabled === !reducedMotion.matches, 'mouse turn and reduced motion');
+    if (!reducedMotion.matches) {
+      check(blurKernel.x < 0 && blurKernel.y < 0, 'diagonal turn');
+      const gl = renderer.getContext();
+      const pixels = () => {
+        render();
+        const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+        const data = new Uint8Array(w * 32 * 4);
+        gl.readPixels(0, Math.floor(h/2), w, 32, gl.RGBA, gl.UNSIGNED_BYTE, data);
+        check(gl.getError() === gl.NO_ERROR, 'turn render');
+        return data;
+      };
+      for (const bloom of [true, false]) {
+        cfg.bloom = bloom;
+        turn();
+        const moving = pixels();
+        check(!!screenCopy === !bloom, 'only copy the direct framebuffer');
+        for (let i = 0; i < 12; i++) updateTurnBlur(1/60);
+        check(!blurPass.enabled && blurKernel.z === 0, 'stop blur when stationary');
+        const still = pixels();
+        check(still.some((v,i) => Math.abs(v - moving[i]) > 10), 'visible blur');
+      }
+      cfg.bloom = true;
+      applySettings();
+      check(!screenCopy, 'release direct buffer');
+      const radius = (hz, ads) => {
+        adsK = ads;
+        for (let i = 0; i < hz; i++) {
+          turnDelta.x = 2.8 / hz;
+          updateTurnBlur(1 / hz);
+        }
+        return blurKernel.z;
+      };
+      const hip = radius(60, 0);
+      check(hip > 0 && Math.abs(radius(144, 0) - hip) < .01, 'refresh-independent blur');
+      check(radius(60, 1) < hip, 'reduced blur while aiming');
+      adsK = 0;
+      key('Escape');
+      check(state === 'paused' && !blurPass.enabled, 'no blur in menus');
+      key('Escape');
+      key('ArrowLeft');
+      check(blurPass.enabled, 'keyboard turn');
+    }
+    const level = cfg.blur;
+    cfg.blur = 0;
+    turn();
+    check(!blurPass.enabled, 'blur off');
+    cfg.blur = level;
     lock(null);
     lockLostAt -= 100;
     tick();
