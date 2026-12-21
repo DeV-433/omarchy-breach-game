@@ -37,6 +37,8 @@ Breach then appears in Game Vibes in the app launcher (Super + Space).
 
 ## What's in it
 
+- **Outer lanes.** The arena spans 56 × 56 units. Pink chevrons mark jump pads in the four corners. Press Space on one to jump high enough to clear tall cover. Distant enemies appear as triangles at the edge of the radar.
+- **Cyan relays.** Run through a floating diamond for six seconds of +35% weapon damage, or shoot it for an eight-unit blast that stuns ordinary enemies. Solid cover blocks the blast. Each relay recharges independently in 24 seconds. The ring on the floor shows its progress.
 - **Precision shots.** Aim at the glowing eye on a gunner, sniper, Bulwark, Thumper or Warden for double damage. A Lucky Strike deals triple damage instead. A Bulwark’s shield still blocks frontal shots unless you use the railgun.
 - **Upgrade cards.** The striped segment shows the level you’ll gain. The numbers show how a stat changes if you pick that card.
 - **Sectors and bosses.** Waves of enemies teleport in, with a warning before each one arrives. Clear a sector to pick one of three upgrades. Every fifth sector holds a boss: a Warden at sectors 5, 15, 25…, the Thumper at 10, 20, 30….

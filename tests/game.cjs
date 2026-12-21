@@ -133,6 +133,54 @@ function harness() {
     up('KeyD', 'd');
     button('mouseup', 2);
   }
+  function checkArena() {
+    for (const layout of Object.values(LAYOUTS)) {
+      buildArena(layout);
+      check(coverMesh.count === boxes.length - walls.length && coverMesh.count <= coverMesh.instanceMatrix.count, 'cover capacity');
+      for (const r of relays) check(!nearBox(r.x,r.z,1.8), 'relay accessible');
+      for (const [x,z] of lifts) check(!nearBox(x,z,1.8), 'lift accessible');
+    }
+    startSector(1);
+    const r = relays[2];
+    const close = activate('brute', 3, r.z);
+    const far = activate('brute', 0, r.z-10);
+    const blocked = activate('brute', -5, r.z);
+    boxes.push({ minX:-3,maxX:-2,minZ:r.z-1,maxZ:r.z+1,h:3 });
+    yaw = Math.PI;
+    shoot();
+    boxes.pop();
+    check(blocked.hp === blocked.maxHp, 'solid cover stops the pulse');
+    check(r.cool && r.pulse && close.hp < close.maxHp && close.stun && far.hp === far.maxHp, 'relay blast radius');
+    check(hits <= shots && !surge, 'detonation is not a pickup');
+    px = r.x; pz = r.z;
+    updateRelays(STEP);
+    check(!surge, 'spent relay');
+    updateRelays(relayCooldown);
+    check(surge === 6, 'recharged pickup');
+    const before = close.hp;
+    stats.crit = 0;
+    yaw = -Math.PI/2; pitch = 0;
+    shoot();
+    check(Math.abs(before-close.hp-stats.damage*1.35)<1e-6, 'surge damage');
+    stats.crit = baseStats().crit;
+    for (const kind of [null,'rail','scatter','storm']) {
+      if (kind) equip(kind);
+      sinceShot = stats.fireInterval*(W()?.rate ?? 1)*.25;
+      heat = 1;
+      cycleWeapon(1/60,1);
+      check(coils.emissive.equals(AMMO_COLORS.cyan), 'surge color');
+      check(reducedMotion.matches ? bolt.position.z === -.02 : bolt.position.z > 0, 'moving bolt');
+      if (kind && !reducedMotion.matches) check(panels[kind][1].position.length() > 0, 'moving attachment ' + kind);
+    }
+    startSector(1);
+    check(!surge && !r.cool && !r.pulse, 'reset stations');
+    [px,pz] = lifts[0];
+    updateJump(STEP);
+    check(grounded, 'no automatic launch');
+    jumpBuf = .1;
+    updateJump(STEP);
+    check(vy > JUMP_V && !grounded, 'boost jump');
+  }
   function checkCombat() {
     startSector(1);
     const target = activate('gunner', px, pz-4);
@@ -341,6 +389,7 @@ function harness() {
       check(!saved.get('state', null), 'cleared checkpoint');
       checkEdgeCases();
       checkCombat();
+      checkArena();
       return;
     }
     key('Space', ' ');
