@@ -59,19 +59,55 @@
   #mousehint { left: 0; right: 0; top: 60%; text-align: center; font-size: 15px; display: none; }
   #popups { inset: 0; overflow: hidden; }
   #popups span { position: absolute; left: 0; top: 0; will-change: transform, opacity; font-weight: bold; font-size: 18px; transform: translate(-50%, -50%); text-shadow: 0 0 6px var(--background); white-space: nowrap; }
-  #upgrade { position: fixed; inset: 0; display: none; place-items: center; text-align: center; background: color-mix(in srgb, var(--background) 55%, transparent); }
+  #upgrade { position: fixed; inset: 0; display: none; place-items: center; text-align: center;
+    background: radial-gradient(ellipse, color-mix(in srgb,var(--background) 63%,transparent), var(--glass)); }
   #upgrade.show { display: grid; }
   body:has(#upgrade.show) :is(#hud, .layer) { visibility: hidden; }
-  #upgrade .dim { color: var(--ink); text-shadow: 0 1px 4px var(--background); }
-  #upgrade h1 { margin: 0 0 6px; font-size: 44px; letter-spacing: 6px; color: var(--accent); }
-  #cards { display: flex; gap: 18px; margin: 22px 0 14px; flex-wrap: wrap; justify-content: center; }
-  #cards button { pointer-events: auto; width: 220px; min-height: 190px; padding: 18px 16px; border-radius: 14px; cursor: pointer; font: inherit; color: var(--foreground); text-align: left;
-    background: color-mix(in srgb, var(--background) 90%, transparent); border: 2px solid color-mix(in srgb, var(--foreground) 18%, transparent); transition: transform .12s, border-color .12s, box-shadow .12s; }
-  #cards button.sel { border-color: var(--accent); transform: translateY(-6px); box-shadow: 0 0 26px color-mix(in srgb, var(--accent) 45%, transparent); }
-  #cards .num { color: var(--accent); font-size: 14px; }
-  #cards .name { display: block; margin: 8px 0; font-size: 21px; font-weight: bold; color: var(--accent); }
+  #upgrade p { color: var(--ink); margin: 0; font-size: 16px; }
+  #upgrade h1 { display: flex; align-items: center; justify-content: center; gap: 16px; margin: 0 0 10px; font: italic 1000 46px/1 sans-serif; }
+  #upgrade h1::before, #upgrade h1::after { content: ""; width: 45px; height: 19px; transform: skew(-24deg);
+    background: repeating-linear-gradient(90deg,var(--accent) 0 8px,transparent 8px 14px); }
+  #upgrade #upgrade-sub { text-transform: uppercase; letter-spacing: .16em; color: var(--accent); font-weight: bold; }
+  #cards { display: flex; gap: 18px; margin: 36px 0 24px; justify-content: center; }
+  #cards button { --tint: color-mix(in srgb,var(--tone) 84%,var(--foreground)); position: relative; width: 268px; height: 338px;
+    display: flex; flex-direction: column; padding: 18px; cursor: pointer; font: inherit; color: var(--ink); text-align: left;
+    background: linear-gradient(155deg,color-mix(in srgb,var(--tone) 14%,var(--background)),var(--background) 68%);
+    border: 1px solid color-mix(in srgb,var(--tone) 45%,var(--background)); border-top: 4px solid var(--tint);
+    clip-path: polygon(0 0,100% 0,100% calc(100% - 18px),calc(100% - 18px) 100%,0 100%); }
+  #cards button.sel { border-color: var(--tint); box-shadow: inset 0 0 0 2px var(--tint),inset 0 0 50px color-mix(in srgb,var(--tone) 17%,transparent); }
+  #cards .tag { display: flex; width: 100%; justify-content: space-between; align-items: center; color: var(--tint); font-size: 13px; letter-spacing: .16em; font-weight: bold; }
+  #cards .tag b { border: 1px solid; padding: 3px 6px; letter-spacing: 0; }
+  #cards .sel b { background: var(--tint); color: var(--background); border-color: var(--tint); }
+  #cards .art { position: relative; display: grid; place-items: center; width: 100%; height: 112px; color: var(--tint);
+    background: radial-gradient(ellipse closest-side,color-mix(in srgb,var(--tone) 20%,transparent),transparent),
+      repeating-linear-gradient(0deg, transparent 0 15px,color-mix(in srgb,currentColor 7%,transparent) 15px 16px);
+    mask-image: linear-gradient(90deg,transparent,black 26% 74%,transparent); }
+  #cards svg { width: 104px; height: 104px; }
+  #cards .sel svg { filter: drop-shadow(0 0 6px color-mix(in srgb,currentColor 42%,transparent)); }
+  #cards .name { font: italic 900 23px/1.2 sans-serif; margin: 6px 0 8px; }
   #cards .desc { font-size: 15px; line-height: 1.4; }
-  #cards .lvl { display: block; margin-top: 10px; font-size: 13px; }
+  #cards .lvl { margin-top: auto; font-size: 14px; color: var(--tint); font-weight: bold; }
+  #cards .meter { display:flex; gap:4px; width:100%; margin-top:9px; }
+  #cards .meter i { flex:1; height:5px; background:color-mix(in srgb,var(--tone) 20%,var(--background)); }
+  #cards .meter .owned { background:var(--tint); }
+  #cards .meter .next { background:repeating-linear-gradient(-45deg,var(--tint) 0 3px,transparent 3px 5px); }
+  @media (prefers-reduced-motion: no-preference) {
+    @keyframes deal { from { opacity:0; translate:0 22px; } }
+    #cards button { animation:deal .22s var(--delay) backwards; transition: transform .16s,box-shadow .16s; }
+    #cards .sel { transform: translateY(-9px); }
+    #cards .art g { transform-box:fill-box; transform-origin:center; transition:transform .25s; }
+    #cards .sel .art g { transform:rotate(30deg); }
+  }
+  @media (max-aspect-ratio: 1/1) {
+    #upgrade h1 { font-size:30px; gap:9px; }
+    #upgrade p, #upgrade #upgrade-sub { font-size:14px; }
+    #cards { flex-direction:column; gap:12px; margin:24px 0 18px; }
+    #cards button { width:444px; height:178px; padding:12px 16px 14px 120px; }
+    #cards .art { position:absolute; left:6px; width:108px; top:30px; mask-image:none; }
+    #cards .name { margin:4px 0; font-size:21px; }
+    #cards .meter { margin-top:6px; }
+    #cards .sel { transform:none; }
+  }
   #ammo.low #ammo-num { color: var(--yellow); }
   #ammo.empty #ammo-num, #ammo.reloading #ammo-num { color: var(--red); }
   #ammo.over #ammo-num { color: var(--yellow); text-shadow: 0 0 14px var(--yellow), 0 0 4px var(--background); }
@@ -83,9 +119,6 @@
   #reload-fill { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: color-mix(in srgb, var(--foreground) 55%, transparent); }
   #reload-zone { position: absolute; top: -3px; bottom: -3px; border-radius: 2px; background: var(--yellow); box-shadow: 0 0 10px var(--yellow); opacity: 0.85; }
   #reload-cursor { position: absolute; top: -5px; bottom: -5px; width: 3px; margin-left: -1px; background: var(--foreground); box-shadow: 0 0 0 1px var(--background); }
-  #cards button.ammo { border-color: color-mix(in srgb, var(--yellow) 55%, transparent); }
-  #cards button.ammo.sel { border-color: var(--yellow); box-shadow: 0 0 26px color-mix(in srgb, var(--yellow) 45%, transparent); }
-  #cards .tag { float: right; font-size: 12px; letter-spacing: 2px; padding: 2px 7px; border-radius: 6px; color: var(--background); background: var(--yellow); }
   .runs { margin: 10px auto 4px; border-collapse: collapse; font-size: 15px; }
   .runs caption { font-size: 13px; letter-spacing: 4px; padding-bottom: 4px; color: color-mix(in srgb, var(--foreground) 55%, var(--background)); }
   .runs th { text-align: right; font-weight: normal; padding: 2px 11px; color: color-mix(in srgb, var(--foreground) 55%, var(--background)); }
@@ -125,12 +158,11 @@
   #title-best:empty { display:none; }
   #title:has(#runs-title:not([hidden])) :is(h1,.tagline) { display:none; }
   #title:has(#runs-title:not([hidden])) > div { width: auto; }
-  .screen:not(#title) > div, #cards button, #runs-title {
+  .screen:not(#title) > div, #runs-title {
     border-radius: 0; border: 1px solid var(--edge); border-top: 3px solid var(--accent);
     background: linear-gradient(140deg, color-mix(in srgb, var(--accent) 10%, var(--background)), var(--glass) 50%);
     clip-path: polygon(0 0,100% 0,100% calc(100% - 18px),calc(100% - 18px) 100%,0 100%);
   }
-  #cards button.sel { border-color: var(--accent); background: color-mix(in srgb,var(--accent) 20%,var(--background)); }
   .screen:not(#title) h1, #banner h2 { font-family: sans-serif; font-weight: 1000; font-style: italic; letter-spacing: .03em; }
   #banner h2 { color: var(--ink); text-shadow: 0 3px var(--accent), 0 0 20px var(--background); }
   #banner-sub { display:inline-block; background:var(--glass); padding: 5px 14px; }
@@ -1176,7 +1208,7 @@ const TYPES = {
 };
 
 const UPGRADES = [
-  { id: 'rate',   name: 'Overclock',    desc: 'Fire 20% faster.',                                   max: 6,  apply: s => { s.fireInterval *= 0.8; } },
+  { id: 'rate',   name: 'Overclock',    desc: 'Reduce the time between shots by 20%.',                                   max: 6,  apply: s => { s.fireInterval *= 0.8; } },
   { id: 'dmg',    name: 'Hollow Point', desc: 'Every bolt hits 25% harder.',                        max: 8,  apply: s => { s.damage *= 1.25; } },
   { id: 'split',  name: 'Split Barrel', desc: 'Fire one more bolt, in a fan.',                      max: 3,  apply: s => { s.bolts += 1; } },
   { id: 'plate',  name: 'Plating',      desc: '+25 max integrity, and fully repaired.',             max: 6,  apply: s => { s.maxHp += 25; hp = s.maxHp; } },
@@ -1359,6 +1391,7 @@ let bannerT = 0, hitT = 0, dmgT = 0, dmgAngle = 0, flashT = 0, muzzleT = 0, roll
 // ---- three.js objects, made once ---------------------------------------------
 const G = {};
 // Only intentional turns contribute, never recoil, screen shake or a spawn reset.
+const weaponLag = new THREE.Vector2();
 const turnDelta = new THREE.Vector2(), blurStep = new THREE.Vector2();
 // UV displacement per sample pixel and the radius in render pixels.
 const blurKernel = new THREE.Vector3();
@@ -1569,7 +1602,72 @@ function district() {
   return {lights, plating, bay};
 }
 
+// One batch of impact scars, overwritten oldest first. The rim and scattered
+// fragments are baked into the same texture as the charred center.
+const scarLimit = 96, scarPose = new THREE.Object3D();
+let scars, scarIndex = 0;
+function buildScars() {
+  const map = surface(128, 128, c => {
+    const rand = effectStream(423);
+    c.translate(64, 64);
+    const burn = c.createRadialGradient(0,0,0,0,0,52);
+    burn.addColorStop(0, '#050509');
+    burn.addColorStop(.23, '#101016');
+    burn.addColorStop(.29, PALETTE.orange);
+    burn.addColorStop(.37, '#181820cd');
+    burn.addColorStop(1, '#08080900');
+    c.fillStyle = burn;
+    c.fillRect(-64,-64,128,128);
+    for (let i=0; i<28; i++) {
+      c.rotate(rand()*6.28);
+      c.fillStyle = i%3 ? PALETTE.muted : PALETTE.foreground;
+      c.fillRect(14+rand()*32,0,2+rand()*7,1+rand()*2);
+    }
+  });
+  scars = new THREE.InstancedMesh(new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial({
+    map, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-1, polygonOffsetUnits:-2
+  }), scarLimit);
+  scars.frustumCulled = false;
+  scars.count = 0;
+  scars.visible = false;
+  scene.add(scars);
+}
+function scar(x,y,z,size) {
+  const q = scarPose;
+  if (y < .001) {
+    q.rotation.set(-Math.PI/2,0,0);
+    y = .012;
+  } else {
+    let found = false;
+    for (const b of boxes) {
+      if (x < b.minX-.001 || x > b.maxX+.001 || z < b.minZ-.001 || z > b.maxZ+.001 || y > b.h+.001) continue;
+      const edgeX = Math.min(x-b.minX,b.maxX-x), edgeZ = Math.min(z-b.minZ,b.maxZ-z);
+      if (b.h-y < .001) {
+        q.rotation.set(-Math.PI/2,0,0);
+        size = Math.min(size,2*edgeX,2*edgeZ);
+      } else {
+        const side = edgeX < edgeZ;
+        q.rotation.set(0,side ? (x < b.minX+.001 ? -Math.PI/2 : Math.PI/2) : z < b.minZ+.001 ? Math.PI : 0,0);
+        size = Math.min(size,2*y,2*(b.h-y),2*(side ? edgeZ : edgeX));
+      }
+      found = true;
+      break;
+    }
+    if (!found || size < .06) return;
+  }
+  q.position.set(x,y,z);
+  q.rotateZ(scarIndex * 2.4);
+  q.scale.setScalar(size);
+  q.updateMatrix();
+  scars.setMatrixAt(scarIndex,q.matrix);
+  scarIndex = (scarIndex+1)%scarLimit;
+  scars.count = Math.min(scars.count+1,scarLimit);
+  scars.instanceMatrix.needsUpdate = true;
+  scars.visible = true;
+}
+
 function build() {
+  buildScars();
   const { lights, plating, bay } = district();
   const canvas = renderer.domElement;
 
@@ -1925,7 +2023,7 @@ function build() {
   gunMag = part(new THREE.BoxGeometry(0.075, 0.17, 0.1), dark, 0, -0.15, -0.08);
   gunMag.add(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.025, 0.06), glowMat));
   gunMag.children[0].position.y = -0.04;
-  for (const k of ['accent', 'yellow', 'red']) AMMO_COLORS[k] = col(PALETTE[k]);
+  for (const k of ['accent', 'yellow', 'red', 'foreground']) AMMO_COLORS[k] = col(PALETTE[k]);
   for (const k in WEAPONS) AMMO_COLORS[k] = col(WEAPONS[k].color);
   ammoMat = new THREE.MeshStandardMaterial({ color: col(PALETTE.accent), emissive: col(PALETTE.accent), emissiveIntensity: DARK ? 0.9 : 0.6 });
   ammoStrip = part(new THREE.BoxGeometry(0.035, 0.025, 0.42), ammoMat, 0, 0.148, -0.02);
@@ -2616,7 +2714,8 @@ function resized() {
   sizeHelp();
   // Leave space for all eight columns and a full game-over history.
   style.setProperty('--runs-scale', Math.min(1, innerWidth / (innerWidth <= 700 ? 540 : 720), innerHeight / 680));
-  style.setProperty('--card-scale', Math.min(1, innerWidth/740, innerHeight/420));
+  style.setProperty('--card-scale', innerWidth <= innerHeight
+    ? Math.min(1.25, innerWidth/474, innerHeight/724) : Math.min(1.3, innerWidth/888, innerHeight/534));
   scaleIndex = cfg.resolution === 2 ? 2 : 0;
   sampleTime = sampleFrames = fastWindows = 0;
   recoveryWindows = 4; testingRaise = false;
@@ -2698,6 +2797,9 @@ function levelUpRandomly() {
 
 function clearWorld() {
   bossBursts = null;
+  scars.count = scarIndex = 0;
+  scars.visible = false;
+  weaponLag.set(0,0);
   for (const p of popups) { p.active = false; p.el.style.display = 'none'; }
   pAliveT = pNext = 0;
   pLife.fill(0);
@@ -2819,6 +2921,44 @@ function sectorCleared() {
   clearQuakes();
 }
 
+// A small line drawing for each module. Only the three offered cards enter the DOM.
+const upgradeArt = {
+  rate:   ['Fire rate','orange','M-25 16A30 30 0 1 1 25 16 M-17 9A19 19 0 0 1 0-20 M-6 6L19-18 6 8Z M-14 24H14'],
+  dmg:    ['Damage','red','M-21 6L5-20 24-24 20-5-6 21Z M5-20L20-5 M-17 2L-2 17 M-26 17L-17 26 M-26-6L-12-20 M7 26L20 13'],
+  split:  ['Multishot','magenta','M0 25V-26 M-8-17L0-26 8-17 M-7 19L-25-7 M-25 5V-7H-13 M7 19L25-7 M25 5V-7H13'],
+  plate:  ['Armor','blue','M0-27L23-18V1Q21 18 0 28Q-21 18-23 1V-18Z M0-17L14-11V2L0 16-14 2V-11Z M0-17V16'],
+  leech:  ['Recovery','green','M0-26L11-20V-7L0-1-11-7V-20Z M-14-3L-3 3V16L-14 22-25 16V3Z M14-3L25 3V16L14 22 3 16V3Z'],
+  thrust: ['Movement','cyan','M-24-16L-8 0-24 16H-8L8 0-8-16Z M7-16L23 0 7 16 M-28 0H-21'],
+  pierce: ['Penetration','magenta','M-25 0H25L14-9 M25 0L14 9 M-12-20V-7 M-12 7V20 M0-24V-7 M0 7V24'],
+  crit:   ['Critical','yellow','M-17-17A24 24 0 1 1-17 17A24 24 0 0 1-17-17 M-31 0H-14 M31 0H14 M0-31V-14 M0 31V14 M0-6L6 0 0 6-6 0Z'],
+  cap:    ['Nova','magenta','M5-27L-17 4H-3L-6 27 17-5H3Z M-12-22A25 25 0 0 0-22 12 M12 22A25 25 0 0 0 22-12'],
+  jets:   ['Mobility','cyan','M-23-3L0-24 23-3 0-12Z M-19 12L0-4 19 12 M-10 15V22 M10 15V22 M0 10V28'],
+  repair: ['Recovery','green','M-8-24H8V-8H24V8H8V24H-8V8H-24V-8H-8Z'],
+  mag:    ['Ammo','yellow','M-24 17V-12L-18-22-12-12V17Z M-6 17V-12L0-22 6-12V17Z M12 17V-12L18-22 24-12V17Z M-24 24H24'],
+  loader: ['Ammo','orange','M-23-3A24 24 0 0 1 18-16L23-9 M23-22V-9H10 M23 3A24 24 0 0 1-18 16L-23 9 M-23 22V9H-10 M0-12V0L8 5'],
+};
+function previewUpgrade(u, lvl) {
+  const pct = n => Math.round(100*n)+'%';
+  // The two healing cards also change current HP, so preview those separately.
+  const next = { ...stats };
+  if (u.id !== 'plate' && u.id !== 'repair') u.apply(next);
+  switch (u.id) {
+    case 'repair': return `Integrity ${Math.ceil(hp)} → ${Math.ceil(Math.min(stats.maxHp,hp+60))}`;
+    case 'mag': return `Magazine ${stats.mag} → ${next.mag}`;
+    case 'loader': return `Reload ${stats.reload.toFixed(2)}s → ${next.reload.toFixed(2)}s`;
+    case 'crit': return `Chance ${pct(stats.crit)} → ${pct(next.crit)}`;
+    case 'plate': return `Max HP ${stats.maxHp} → ${stats.maxHp+25}`;
+    case 'split': return `Bolts ${stats.bolts} → ${next.bolts}`;
+    case 'dmg': return `Damage ${stats.damage.toFixed(1)} → ${next.damage.toFixed(1)}`;
+    case 'rate': return `Interval ${Math.round(stats.fireInterval*1000)} → ${Math.round(next.fireInterval*1000)} ms`;
+    case 'thrust': return `Dash ${stats.dashCool.toFixed(2)}s → ${next.dashCool.toFixed(2)}s`;
+    case 'cap': return `Nova ${Math.round(stats.novaDmg)} → ${Math.round(next.novaDmg)} dmg`;
+    case 'leech': return `HP / kill ${stats.leech} → ${next.leech}`;
+    case 'jets': return `Air jumps ${stats.airJumps} → ${next.airJumps}`;
+    default: return `Level ${lvl} → ${lvl+1}`;
+  }
+}
+
 function openUpgrade() {
   wakeDisplay();
   phase = 'upgrade'; upgradeT = 0; sel = 0; pendingChoice = -1;
@@ -2836,22 +2976,33 @@ function openUpgrade() {
     const b = document.createElement('button');
     b.dataset.i = i;
     const lvl = levels[u.id] ?? 0;
-    b.innerHTML = `<span class="num">${i + 1}</span><span class="name"></span><span class="desc"></span><span class="lvl dim"></span>`;
-    b.querySelector('.name').textContent = u.name;
-    b.querySelector('.desc').textContent = u.desc;
-    b.querySelector('.lvl').textContent = u.id === 'repair' ? `Integrity ${Math.ceil(hp)} / ${stats.maxHp}`
-      : u.id === 'mag' ? `Magazine ${stats.mag} → ${stats.mag + 8}` : u.id === 'loader' ? `Reload ${stats.reload.toFixed(2)}s → ${(stats.reload * 0.8).toFixed(2)}s` : `Level ${lvl} → ${lvl + 1}`;
-    if (u.ammo) {
-      b.classList.add('ammo');
-      const tag = document.createElement('span');
-      tag.className = 'tag';
-      tag.textContent = 'AMMO';
-      b.querySelector('.num').after(tag);
+    const [category,tone,path] = upgradeArt[u.id];
+    b.style.setProperty('--tone', `var(--${tone})`);
+    b.style.setProperty('--delay', `${i*65}ms`);
+    b.innerHTML = `<span class="tag">${category.toUpperCase()}<b>${i+1}</b></span>
+      <span class="art" aria-hidden="true"><svg viewBox="-50 -50 100 100" fill="none" stroke="currentColor">
+        <g><circle r="43" opacity=".48" stroke-dasharray="2 4"/>
+        <path d="M-36 0L-18-31H18L36 0 18 31H-18Z" opacity=".32" stroke-dasharray="28 8"/>
+        <circle r="43" stroke-width="4" stroke-dasharray="8 82"/></g>
+        <path d="${path}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+      </svg></span>
+      <span class="name">${u.name}</span><span class="desc">${u.desc}</span>
+      <span class="lvl">${previewUpgrade(u,lvl)}</span>`;
+    if (u.id !== 'repair') {
+      const meter = document.createElement('span');
+      meter.className = 'meter';
+      meter.setAttribute('aria-label', `Level ${lvl+1} of ${u.max}`);
+      for (let j=0; j<u.max; j++) {
+        const segment = document.createElement('i');
+        segment.className = j < lvl ? 'owned' : j === lvl ? 'next' : '';
+        meter.append(segment);
+      }
+      b.append(meter);
     }
     ui.cards.append(b);
   });
   ui['upgrade-title'].textContent = `SECTOR ${sector} CLEARED`;
-  ui['upgrade-sub'].textContent = `Choose an upgrade before sector ${sector + 1}`;
+  ui['upgrade-sub'].textContent = `Choose one upgrade · Sector ${sector + 1}`;
   markSelected();
   ui.upgrade.classList.add('show');
   clearTrigger();
@@ -3157,6 +3308,20 @@ function finishReload(perfect) {
   SFX.perfect();
 }
 
+// Test the glowing optic only after a body hit. Use simulation coordinates
+// so a delayed frame, spawn animation or flinch cannot change the shot.
+function hitsOptic(e, dx, dy, dz, wall) {
+  const lens = e.parts.eye;
+  if (!lens) return false;
+  const scale = e.def.scale ?? 1;
+  const offset = lens.position.z ? lens.position.z * scale / (Math.hypot(e.x-px,e.z-pz) || 1) : 0;
+  const x = (e.x-px)*(1+offset), z = (e.z-pz)*(1+offset);
+  const y = e.y + lens.position.y*scale - eye;
+  const t = x*dx + y*dy + z*dz;
+  const r = lens.geometry.parameters.radius * scale;
+  return t > 0 && t < wall && x*x + y*y + z*z - t*t <= r*r;
+}
+
 function shoot() {
   const w = W();
   recoil = (w?.kick ?? 1) * (1 - adsK * 0.4);
@@ -3194,12 +3359,19 @@ function shoot() {
       const crit = random() < stats.crit, dmg = dmgBase * (crit ? 3 : 1), hy = eye + dy * t;
       // The railgun goes straight through a Bulwark's shield.
       if (!rail && shieldFaces(e)) { hitShield(e, dmg, px + dx * t, hy, pz + dz * t); left = 0; end = t; break; }
-      damageEnemy(e, dmg, crit, px + dx * t, e.type === 'crawler' ? Math.min(hy, 0.6) : hy, pz + dz * t);
+      const optic = hitsOptic(e, dx, dy, dz, tWall);
+      // Lucky Strike keeps its triple damage. Precision guarantees at least double.
+      const amount = optic && !crit ? dmgBase * 2 : dmg;
+      damageEnemy(e, amount, crit, px + dx*t, e.type === 'crawler' ? Math.min(hy,.6) : hy, pz + dz*t, optic, dx, dz);
       if (--left === 0) end = t;
     }
     const ex = px + dx * end, ey = eye + dy * end, ez = pz + dz * end;
     tracer(ex, ey, ez, color, w?.thick ?? 1);
-    if (left > 0 && end < 80) { burst(ex, ey, ez, color, spread ? 2 : 5, 4, 0.3); if (end < 30 && due('wall', 0.06)) worldSound(SFX.wallHit, ex, ey, ez); }
+    if (left > 0 && end < 80) {
+      scar(ex,ey,ez,rail ? .94 : spread ? .28 : .46);
+      burst(ex, ey, ez, color, spread ? 2 : 5, 4, 0.3);
+      if (end < 30 && due('wall', 0.06)) worldSound(SFX.wallHit, ex, ey, ez);
+    }
   }
   // Recoil, after the shot: the aim kicks up (less once it has already climbed far) and a little sideways.
   const r = w ?? RIFLE_RECOIL, k = 1 - adsK * 0.4;
@@ -3261,18 +3433,22 @@ function drawTracers(live) {
   }
 }
 
-function damageEnemy(e, amount, crit, x, y, z) {
+function damageEnemy(e, amount, crit, x, y, z, optic = false, dx = 0, dz = 0) {
   if (!e.active) return;
   // The Thumper is exposed while it stands spent after a blast: every hit lands double.
   const exposed = e.type === 'thumperBoss' && e.mode === 'cool';
   if (exposed) amount *= 2;
   e.hp -= amount;
   e.flash = 1;
+  const force = Math.min(.14, .04 + amount*.002) / Math.max(1,e.def.r);
+  e.flinchX = dx*force;
+  e.flinchZ = dz*force;
+  const precise = optic || crit;
+  if (hitT < .7 || precise || exposed) ui.hitmark.classList.toggle('crit', precise || exposed);
   hitT = 1;
-  ui.hitmark.classList.toggle('crit', crit || exposed);
-  burst(x, y, z, crit ? PALETTE.yellow : e.def.color, crit ? 8 : 4, 5, 0.35);
-  if (due(crit ? 'crit' : 'hit', 0.03)) SFX.hit(crit);
-  if (crit) popup('CRIT', x, y + 0.6, z, PALETTE.yellow);
+  burst(x, y, z, precise ? PALETTE.yellow : e.def.color, precise ? 8 : 4, 5, 0.35);
+  if (due(precise ? 'crit' : 'hit', 0.03)) SFX.hit(precise);
+  if (precise) popup(crit ? 'CRIT ×3' : 'OPTIC ×2', x, y + 0.6, z, PALETTE.yellow);
   if (e.hp <= 0) killEnemy(e);
 }
 
@@ -3492,7 +3668,7 @@ function activate(type, x, z, opts) {
   e.audioGeneration++;
   Object.assign(e, {
     active: true, x, z, y: 0, vx: 0, vz: 0, hp: e.def.hp * hpScale * (e.def.boss ? DF.boss : DF.hp), maxHp: e.def.hp * hpScale * (e.def.boss ? DF.boss : DF.hp), t: 0, phase: random() * 6.28,
-    flash: 0, cool: 0, stun: opts?.stun ?? 0, pop: 1, side: random() < 0.5 ? 1 : -1, sideT: 2 + random() * 2,
+    flash: 0, flinchX: 0, flinchZ: 0, cool: 0, stun: opts?.stun ?? 0, pop: 1, side: random() < 0.5 ? 1 : -1, sideT: 2 + random() * 2,
     fireT: 1.4 + random() * 1.4, charge: 0, mode: 'approach', modeT: 0, dirX: 0, dirZ: 0, hitPlayer: false,
     speed: e.def.speed * Math.min(1.45, 1 + 0.035 * (n - 1)) * DF.speed,
     attack: null, atkT: 0, atkCool: 2.5, tele: 0, cycle: 0, spiralA: 0, volleys: 0, orb: 0,
@@ -4431,8 +4607,13 @@ function drawEnemies(live, alpha) {
       p.eye.scale.setScalar(1 + (e.charge ?? 0) * 0.6);
       e.eyeMat.emissiveIntensity = 1.5 + (e.charge ?? 0) * 5 + e.flash * 2;
     }
+    if (e.flash && !reducedMotion.matches) {
+      const impulse = e.flash * e.flash;
+      g.position.x += e.flinchX * impulse;
+      g.position.z += e.flinchZ * impulse;
+      g.position.y += Math.sin(e.flash*Math.PI)*.022;
+    }
   }
-
 }
 
 function stepParticles(live) {
@@ -4593,7 +4774,7 @@ function draw(dt, alpha = 1) {
     fov = 60;
   } else {
     if (state === 'over') deathT = Math.min(1, deathT + dt * 1.2);
-    recoil = damp(recoil, 0, 16, live);
+    recoil = damp(recoil, 0, weapon === 'rail' ? 10 : weapon === 'scatter' ? 12 : weapon === 'storm' ? 23 : 16, live);
     const bob = !reducedMotion.matches && moving && grounded && dashT <= 0 && state === 'playing' ? Math.sin(walkT * 10) * 0.05 * (1 - adsK * 0.7) : 0;
     landT = Math.max(0, landT - live * 4);
     roll = reducedMotion.matches ? 0 : damp(roll, -strafeIn * 0.02 - turnVel * 0.01 + deathT * 0.3, 8, dt);
@@ -4610,7 +4791,6 @@ function draw(dt, alpha = 1) {
 
   // Project HUD markers with the latest aim, before the renderer runs.
   camera.updateMatrixWorld();
-  updateTurnBlur(dt);
   updateSpace();
 
   // The gun, following the eyes with a little sway and kick.
@@ -4630,6 +4810,22 @@ function draw(dt, alpha = 1) {
   // Aiming down sights brings the gun to the middle, its glowing top rail lined up under the crosshair.
   gun.position.set(0.2 * (1 - ads) + sway * 0.008 - turnVel * 0.008 + gunTilt * 0.02, -0.215 + ads * 0.075 + Math.abs(sway) * 0.006 - recoil * 0.006 - gunTilt * 0.07 + jolt, -0.52 - ads * 0.04 + recoil * 0.045);
   gun.rotation.set(recoil * 0.08 * (1 - ads * 0.5) + gunTilt * 0.12, 0.06 * (1 - ads) + turnVel * 0.015, gunTilt * 0.5);
+  // Apply inertia to the viewmodel only. The sights tighten under ADS, and
+  // drawTracers below samples the final pose, including recoil and landing.
+  if (reducedMotion.matches || !fp) weaponLag.set(0,0);
+  else if (live > 0) {
+    const decay = Math.exp(-live * (weapon === 'rail' ? 10 : 15));
+    weaponLag.x = clamp(weaponLag.x*decay + turnDelta.x, -.24, .24);
+    weaponLag.y = clamp(weaponLag.y*decay + turnDelta.y, -.18, .18);
+  }
+  if (!reducedMotion.matches) {
+    const free = 1 - .85*ads;
+    const dip = Math.sin(landT*Math.PI)*.033 + clamp(vy,-12,12)*.001;
+    gun.position.x += weaponLag.x*.12*free;
+    gun.position.y += (weaponLag.y*.12-dip)*free;
+    gun.rotation.z += (weaponLag.x*.22 - strafeIn*.035 + recoil*(weapon === 'scatter' ? .046 : .018))*free;
+  }
+  updateTurnBlur(dt); // consumes turnDelta after weapon inertia has sampled it
   const ammoK = stats ? clamp(ammo / magSize(), 0, 1) : 1;
   ammoStrip.scale.z = Math.max(0.02, ammoK);
   ammoStrip.position.z = 0.19 - 0.21 * ammoStrip.scale.z;
@@ -4645,7 +4841,9 @@ function draw(dt, alpha = 1) {
   muzzleFlash.rotation.z = visualRandom() * 3;
   coils.emissiveIntensity = (DARK ? 0.5 : 0.2) + heat * (DARK ? 3 : 1) + (overcharged ? (DARK ? 0.8 : 0.4) : 0);
   drawTracers(live);
-  muzzleLight.intensity = muzzleT * 20;
+  muzzleLight.color.copy(coils.emissive);
+  muzzleFlash.material.color.copy(coils.emissive).lerp(AMMO_COLORS.foreground, .42).multiplyScalar(DARK ? (cfg.oled ? 1.4 : 1.65) : 1);
+  muzzleLight.intensity = muzzleT * (weapon === 'rail' ? 32 : weapon === 'scatter' ? 26 : 20);
   muzzleT = Math.max(0, muzzleT - live * 18);
 
   // HUD. Each value is written only when it changes, so the page skips layout work it does not need.

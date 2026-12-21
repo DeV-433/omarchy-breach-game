@@ -133,6 +133,45 @@ function harness() {
     up('KeyD', 'd');
     button('mouseup', 2);
   }
+  function checkCombat() {
+    startSector(1);
+    const target = activate('gunner', px, pz-4);
+    target.hp = 1000;
+    stats.crit = 0;
+    function shot(height) {
+      yaw = 0;
+      pitch = Math.atan2(height-eye,4);
+      const before = target.hp;
+      shoot();
+      return before-target.hp;
+    }
+    check(shot(1) === stats.damage, 'body damage');
+    check(shot(2) === 2*stats.damage && target.flinchZ < 0, 'optic damage and direction');
+    stats.crit = 1;
+    check(shot(2) === 3*stats.damage, 'critical does not multiply twice');
+    stats.crit = baseStats().crit;
+    turnDelta.set(.1,.03);
+    draw(1/60,1);
+    check(reducedMotion.matches ? !weaponLag.length() : weaponLag.x > 0, 'weapon inertia preference');
+    check(reducedMotion.matches ? target.group.position.z === target.z : target.group.position.z < target.z, 'enemy reaction');
+    for (let i=0; i<120; i++) scar(i%8,0,0,.3);
+    check(scars.visible && scars.count === scarLimit, 'bounded impact marks');
+    startSector(1);
+    check(!scars.visible && !scars.count && !weaponLag.length(), 'clear marks and inertia');
+    openUpgrade();
+    check(ui.cards.children.length === 3, 'three upgrades');
+    for (const b of ui.cards.children) {
+      const r = b.getBoundingClientRect();
+      check(r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, 'cards fit');
+      check(b.querySelector('svg') && b.querySelector('.lvl').textContent.includes('→'), 'upgrade art and stats');
+    }
+    upgradeT = .6;
+    key('ArrowRight');
+    check(sel === 1 && ui.cards.children[1].classList.contains('sel'), 'select upgrade');
+    const choice = choices[1].id;
+    key('Space',' ');
+    check(sector === 2 && levels[choice] === 1, 'apply selected upgrade');
+  }
   function checkEdgeCases() {
     startRound();
     check(validCheckpoint(checkpoint), 'fresh checkpoint');
@@ -301,6 +340,7 @@ function harness() {
       die();
       check(!saved.get('state', null), 'cleared checkpoint');
       checkEdgeCases();
+      checkCombat();
       return;
     }
     key('Space', ' ');
