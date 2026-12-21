@@ -5378,7 +5378,10 @@ function applySettings() {
 }
 function settingText(d) {
   const v = cfg[d.id];
-  if (d.id === 'difficulty' && runOn && v !== runDiff) return `${d.options[v]} · NEXT RUN`;
+  if (d.id === 'difficulty') {
+    const lockedMode = runOn ? runDiff : checkpoint?.diff;
+    if (lockedMode != null && v !== lockedMode) return `${d.options[v]} · NEXT RUN`;
+  }
   return d.bool ? (v ? 'ON' : 'OFF') : d.options ? d.options[v] : d.show(v);
 }
 function changeSetting(i, dir) {

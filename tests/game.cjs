@@ -19,6 +19,82 @@ function harness() {
     window.dispatchEvent(new KeyboardEvent('keyup', { code, key }));
   }
   const steps = n => { for (let i = 0; i < n && state === 'playing'; i++) update(STEP); };
+  window.checkDifficulty = (mode, resume) => {
+    const names = ['EASY','NORMAL','HARD'], next = (mode+1)%3;
+    const verify = (ok, msg) => check(ok, names[mode]+' '+msg);
+    const close = (actual, expected, msg) => verify(Math.abs(actual-expected[mode]) < 1e-6, msg+' got '+actual);
+    const index = SETTINGS.findIndex(d => d.id === 'difficulty');
+    const row = $('settings').children[index];
+    const label = () => row.querySelector('b').textContent;
+    const advance = () => row.querySelector('button:last-child').click();
+    show('help');
+    if (resume) {
+      verify(checkpoint.diff === mode && cfg.difficulty === next, 'checkpoint and preference survive reload');
+      verify(label() === names[next]+' · NEXT RUN', 'title settings distinguish resumed difficulty');
+      show('title');
+      startRound();
+      verify(runDiff === mode && sector === 10 && DF.name === names[mode], 'resume retains mode');
+      die();
+      verify(loadRuns().some(r => r.mode === mode) && $('over-stats').textContent.startsWith(names[mode]), 'results mode');
+      startRound();
+      verify(runDiff === next && DF.name === names[next], 'new run uses changed preference');
+      clearCheckpoint();
+      return;
+    }
+    for (let i=0; i<3 && cfg.difficulty !== mode; i++) advance();
+    verify(label() === names[mode], 'select difficulty');
+    show('title');
+    startRound();
+    verify(runDiff === mode && DF.name === names[mode], 'start mode');
+    close(reserve, [144,96,72], 'reserve');
+    show('paused');
+    show('help');
+    advance();
+    verify(label() === names[next]+' · NEXT RUN', 'pending preference');
+    show('paused');
+    show('playing');
+    close(buildWave(1,1).length, [3,5,7], 'opening wave');
+    damagePlayer(10,0,0);
+    damagePlayer(10,0,0);
+    close(hp,[95,90,84],'damage and hit protection');
+    close(invuln,[.6,.35,.25],'protection duration');
+    const gunner = activate('gunner',px,pz-5);
+    close(gunner.hp,[31.5,42,56.7],'enemy health');
+    close(gunner.speed,[3.06,3.4,3.808],'enemy speed');
+    gunner.fireT = 1;
+    updateEnemies(STEP);
+    close((1-gunner.fireT)/STEP,[.75,1,1.3],'fire rate');
+    gunner.fireT = 0;
+    updateEnemies(STEP);
+    const shot = bullets.find(b => b.active);
+    close(Math.hypot(shot.vx,shot.vy,shot.vz),[12.75,15,18],'projectile speed');
+    killEnemy(gunner);
+    close(score,[90,150,240],'kill score');
+    hp = 10;
+    sectorTime = 80;
+    sectorCleared();
+    close(hp,[44,30,20],'sector healing');
+    close(score,[330,550,880],'combined score');
+    close(emergW(),[.224,.14,.098],'last chance zone');
+    for (const offset of [.08,.11,.18]) {
+      ammo = 23;
+      startReload();
+      reloadT = (PERFECT_AT+offset)*reloadTime();
+      tryPerfectReload();
+      verify(overcharged === (offset < [.203,.14,.091][mode]), 'perfect reload at '+offset);
+      reloading = false;
+    }
+    startSector(5);
+    close(activate('boss',0,-8).hp,[1680,2400,3360],'Warden health');
+    phase = 'fight';
+    ammo = reserve = 0;
+    let ticks = 0;
+    while (!ammoDrops.some(d => d.active) && ticks < 800) { updateAmmo(STEP); ticks++; }
+    verify(Math.abs(ticks*STEP-[3.5/1.5,3.5,3.5/.65][mode]) <= STEP+.00001, 'boss ammo timing');
+    startSector(10);
+    close(activate('thumperBoss',0,-8).hp,[1820,2600,3640],'Thumper health');
+    verify(checkpoint.diff === mode && runDiff === mode, 'next sector retains mode');
+  };
   window.checkAudio = async () => {
     _unlockSound();
     await _audio.resume();
@@ -595,6 +671,15 @@ function harness() {
       await run('checkpoint');
       await page.reload();
       await run('restore');
+      if (!light) {
+        await page.evaluate(() => localStorage.clear());
+        for (const mode of [0,1,2]) {
+          await page.reload();
+          await page.evaluate(m => window.checkDifficulty(m,false), mode);
+          await page.reload();
+          await page.evaluate(m => window.checkDifficulty(m,true), mode);
+        }
+      }
       await page.close();
     }
     assert.deepEqual(errors, []);
