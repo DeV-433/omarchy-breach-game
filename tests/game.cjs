@@ -134,6 +134,10 @@ function harness() {
     button('mouseup', 2);
   }
   function checkArena() {
+    // The previous check picks a random card, which can add a second bolt.
+    stats = baseStats();
+    levels = {};
+    hp = stats.maxHp;
     for (const layout of Object.values(LAYOUTS)) {
       buildArena(layout);
       check(coverMesh.count === boxes.length - walls.length && coverMesh.count <= coverMesh.instanceMatrix.count, 'cover capacity');
@@ -180,6 +184,73 @@ function harness() {
     jumpBuf = .1;
     updateJump(STEP);
     check(vy > JUMP_V && !grounded, 'boost jump');
+  }
+  function checkArenaEdges() {
+    startSector(1);
+    const turret = activate('turret', 26, -25);
+    turret.modeT = 2;
+    turret.beamA = 0;
+    turret.beamDir = 1;
+    updateEnemies(STEP);
+    check(turret.beamLen > 52, 'turret reaches the opposite wall along the outside lane');
+    turret.stun = .1;
+    turret.prevD = 1;
+    updateEnemies(STEP);
+    drawEnemies(STEP,1);
+    check(Number.isNaN(turret.prevD) && !turret.beam.visible && !turret.beamFloor.visible, 'stun disarms turret');
+    px = 25; pz = -18;
+    turret.stun = 0;
+    const health = hp;
+    updateEnemies(STEP);
+    check(hp === health, 'crossing a disabled beam cannot cause a delayed hit');
+
+    // A pad jump can put the player on top of a three-unit outer barrier.
+    px = 22; pz = 10; py = ppy = 3.01;
+    grounded = false; vy = -11;
+    const crawler = activate('crawler', 23.5, 10);
+    updateJump(STEP);
+    check(grounded && py === 3 && crawler.active && crawler.hp === crawler.maxHp, 'no stomp through high cover');
+    dropPickup(px,pz);
+    hp = stats.maxHp-10;
+    updatePickups(STEP);
+    check(hp === stats.maxHp-10, 'no repair from below the platform');
+    py = 0;
+    px = 24;
+    crawler.segs[0].x = px;
+    crawler.segs[0].z = pz;
+    crawler.x = 20;
+    land(-10);
+    check(!crawler.active, 'exposed crawler tail can still be stomped');
+    dropPickup(px,pz);
+    updatePickups(STEP);
+    check(hp === stats.maxHp, 'ground repair still collected');
+
+    startSector(1);
+    const r = relays[2];
+    for (let i=0; i<100; i++) {
+      const spot = cacheSpot(7,20), spawn = spawnSpot(11);
+      const support = clearSpotNear(r.x,r.z);
+      check(!nearStation(spot.x,spot.z) && !nearStation(spawn.x,spawn.z) &&
+        (!support || !nearStation(support.x,support.z)), 'stations clear of spawns');
+    }
+    const stunned = activate('brute', px, pz+1);
+    const low = activate('crawler', 4, r.z);
+    boxes.push({minX:2,maxX:3,minZ:r.z-1,maxZ:r.z+1,h:1.15});
+    pulseRelay(r);
+    boxes.pop();
+    check(low.active && low.hp === low.maxHp, 'low cover shields a crawler from a relay');
+    const hpBefore = hp;
+    updateEnemies(STEP);
+    check(stunned.active && stunned.stun > 0 && hp === hpBefore, 'stunned enemy cannot deal contact damage');
+
+    equip('storm');
+    heat = shellT = jamT = muzzleT = 1;
+    spinRate = 25;
+    sinceShot = .04;
+    equip('rail');
+    cycleWeapon(STEP,1);
+    check(!heat && !shellT && !jamT && !spinRate && !muzzleT && bolt.position.z === -.02,
+      'fresh weapon does not inherit the previous firing cycle');
   }
   function checkCombat() {
     startSector(1);
@@ -390,6 +461,7 @@ function harness() {
       checkEdgeCases();
       checkCombat();
       checkArena();
+      checkArenaEdges();
       return;
     }
     key('Space', ' ');
