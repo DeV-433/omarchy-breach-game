@@ -126,7 +126,11 @@
   .runs tr.me td { color: var(--accent); font-weight: bold; }
   body.attract #hud, body.attract #bottom, body.attract #crosshair, body.attract #reload { display: none; }
   .screen { position: fixed; inset: 0; display: none; place-items: center; text-align: center; pointer-events: none; background: color-mix(in srgb, var(--background) 45%, transparent); }
-  .screen.show { display: grid; }
+  .screen.show, body.deploying #title { display: grid; }
+  body.deploying #title { opacity: var(--title-alpha); }
+  body.deploying #title > div { transform: translateX(var(--title-offset)); }
+  body.deploying :is(#hud, #bottom, #crosshair, #mousehint, #reload) { opacity: var(--hud-alpha); }
+  body.oled.deploying :is(#hud, #bottom) { opacity: calc(.84 * var(--hud-alpha)); }
   .screen > div { padding: 28px 44px; border-radius: 14px; background: color-mix(in srgb, var(--background) 88%, transparent); border: 1px solid color-mix(in srgb, var(--foreground) 14%, transparent); }
   .screen button { pointer-events: auto; }
   .screen h1 { margin: 0 0 16px; font-size: 64px; letter-spacing: 4px; color: var(--accent); }
@@ -2922,6 +2926,12 @@ function reset() {
   ammo = stats.mag; reserve = stats.mag * DF.mags;
   if (played && checkpoint) return resumeRun(checkpoint);
   startSector(start);
+  // Frame the saved arena on the title screen without consuming gameplay RNG.
+  if (!played && checkpoint && Object.hasOwn(LAYOUTS,checkpoint.layout)) {
+    const seed = _seed;
+    buildArena(LAYOUTS[checkpoint.layout]);
+    _seed = seed;
+  }
 }
 
 // Carry on a saved run from the start of its sector, with everything it had then.
@@ -2979,6 +2989,7 @@ function clearTrigger() {
 }
 
 function startSector(n, restored = null) {
+  if (deployment) finishDeployment();
   clearTrigger();
   const layoutKey = restored?.layout;
   stopSceneAudio();
@@ -4871,7 +4882,35 @@ function cycleWeapon(live, reloadProgress) {
   }
 }
 
+// The fly-in runs inside the existing sector intro. Only the rendered pose
+// moves. Simulation, pointer lock and the weapon clock start immediately.
+let deployment = null;
+const titleAngle = () => reducedMotion.matches ? .08 : .08 + .14 * Math.sin(time * .17);
+function finishDeployment() {
+  deployment = null;
+  document.body.classList.remove('deploying');
+  for (const name of ['--title-alpha','--title-offset','--hud-alpha']) document.body.style.removeProperty(name);
+}
+function advanceDeployment(dt) {
+  const d = deployment;
+  d.elapsed += dt;
+  const t = d.elapsed / .72;
+  if (t >= 1 || reducedMotion.matches || adsHeld || muzzleT > 0 || dashT > 0 || !grounded) {
+    finishDeployment();
+    return;
+  }
+  const exit = THREE.MathUtils.smoothstep(t,0,.46);
+  d.hud = THREE.MathUtils.smoothstep(t,.65,1);
+  const style = document.body.style;
+  style.setProperty('--title-alpha',op(1-exit));
+  style.setProperty('--title-offset',(-18*exit)+'%');
+  style.setProperty('--hud-alpha',op(d.hud));
+  d.drop = 1-THREE.MathUtils.smoothstep(t,0,.94);
+  d.raise = 1-THREE.MathUtils.smoothstep(t,.42,1);
+}
+
 function draw(dt, alpha = 1) {
+  if (deployment) advanceDeployment(dt);
   adaptResolution(dt);
   updateMusic();
   const frozen = state === 'paused' || state === 'help' || (state === 'playing' && phase === 'upgrade');
@@ -4984,7 +5023,7 @@ function draw(dt, alpha = 1) {
   // The camera: an orbit on the title, the player's eyes in a round, falling when they fall.
   const fp = played || (state !== 'title' && state !== 'help');
   if (!fp) {
-    const a = reducedMotion.matches ? .08 : .08 + .14 * Math.sin(time * .17);
+    const a = titleAngle();
     camera.position.set(Math.sin(a) * 19, 6, Math.cos(a) * 19);
     camera.lookAt(0, 6, 0);
     bannerT = 0;
@@ -4999,9 +5038,20 @@ function draw(dt, alpha = 1) {
     camera.rotation.set(pitch + recoil * 0.012 - deathT * 0.3, yaw, roll);
     fov = damp(fov, (dashT > 0 && !reducedMotion.matches ? cfg.fov + 13 : cfg.fov) * (1 - adsK * 0.38), 14, dt);    // aiming down sights zooms in
   }
-  const zoom = fp ? gameplayZoom : 1;
-  if (Math.abs(camera.fov - fov) > 0.01 || camera.zoom !== zoom) {
-    camera.fov = fov;
+  let zoom = fp ? gameplayZoom : 1;
+  let lens = fov;
+  if (deployment) {
+    const {angle, drop} = deployment;
+    camera.position.x += Math.sin(angle)*19*drop;
+    camera.position.y += (6-EYE)*drop;
+    camera.position.z += (Math.cos(angle)*19-SPAWN_Z)*drop;
+    camera.rotation.y += angle*drop;
+    camera.rotation.x -= .56*drop*(1-drop);
+    lens += (60-lens)*drop;
+    zoom += (1-zoom)*drop;
+  }
+  if (Math.abs(camera.fov - lens) > 0.01 || camera.zoom !== zoom) {
+    camera.fov = lens;
     camera.zoom = zoom;
     camera.updateProjectionMatrix();
   }
@@ -5041,6 +5091,14 @@ function draw(dt, alpha = 1) {
     gun.position.x += weaponLag.x*.12*free;
     gun.position.y += (weaponLag.y*.12-dip)*free;
     gun.rotation.z += (weaponLag.x*.22 - strafeIn*.035 + recoil*(weapon === 'scatter' ? .046 : .018))*free;
+  }
+  if (deployment) {
+    // A tall viewport exposes more below the reticle. Start the entire
+    // barrel below the frustum even at the widest effective vertical FOV.
+    const travel = Math.max(.62, 1.15/camera.projectionMatrix.elements[5]);
+    gun.position.y -= travel*deployment.raise;
+    gun.rotation.x -= .42*deployment.raise;
+    gun.rotation.z += .26*deployment.raise;
   }
   updateTurnBlur(dt); // consumes turnDelta after weapon inertia has sampled it
   const ammoK = stats ? clamp(ammo / magSize(), 0, 1) : 1;
@@ -5114,7 +5172,7 @@ function draw(dt, alpha = 1) {
     }
   }
   bannerT = Math.max(0, bannerT - live);
-  sty(ui.banner, 'opacity', op(clamp(bannerT / 0.4, 0, 1)));
+  sty(ui.banner, 'opacity', op(clamp(bannerT / 0.4, 0, 1) * (deployment?.hud ?? 1)));
   hitT = Math.max(0, hitT - live * 7);
   sty(ui.hitmark, 'opacity', op(hitT));
   dmgT = Math.max(0, dmgT - live * 1.6);
@@ -5654,6 +5712,7 @@ function render() {
 $('best').textContent = best === null ? '—' : formatScore(best);
 
 function show(next) {
+  if (deployment) finishDeployment();
   wakeDisplay();
   clearTrigger();
   if (next === 'paused' && state === 'playing') {
@@ -5670,9 +5729,14 @@ function show(next) {
 }
 
 function startRound() {
+  const fromTitle = state === 'title' && !reducedMotion.matches;
   reset();
   _stepPressed.clear();               // the key that started the round is not its first move
   show('playing');
+  if (fromTitle) {
+    deployment = {angle:titleAngle(), elapsed:0};
+    document.body.classList.add('deploying');
+  }
   SFX.confirm();
 }
 
