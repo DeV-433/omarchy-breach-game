@@ -110,6 +110,7 @@ function harness() {
     const delayed = ended([[...fxVoices].at(-1).src]);
     window.dispatchEvent(new Event('blur'));
     check(state === 'paused' && !wallTone && !mixer.musicLevel && !musicVoices.size, 'pause without a draw');
+    check(!deployment && !document.body.classList.contains('deploying'), 'blur cancels deployment');
     check(fxVoices.size === 2, 'pause motif survives cleanup');
     await Promise.race([Promise.all([wallDone, delayed]), wait(1000).then(() => check(false, 'sources still running'))]);
     show('playing');
@@ -473,6 +474,21 @@ function harness() {
     }
     key('Space', ' ');
     check(state === 'playing', 'start');
+    if (reducedMotion.matches) {
+      check(!deployment && camera.position.y === EYE, 'skip deployment for reduced motion');
+    } else if (stage === 'round' || stage === 'restore') {
+      check(deployment && camera.position.y > 5.9 && gun.position.y < -.7, 'deploy from title orbit');
+      const started = runTime;
+      for (let i=0; i<4; i++) tick(.1);
+      check(camera.position.y > EYE && camera.position.y < 5 && runTime > started, 'live simulation during descent');
+      for (let i=0; i<4; i++) tick(.1);
+      check(!deployment && camera.position.y === EYE && camera.position.z === pz &&
+        gun.position.y > -.3 && getComputedStyle($('title')).display === 'none', 'settle at player pose');
+    } else if (stage === 'reload') {
+      const before = ammo;
+      key('KeyF','f');
+      check(!deployment && ammo === before-1 && camera.position.y === EYE, 'immediate fire during deployment');
+    }
     if (stage === 'round') {
       check(cfg.fovFit === 0, 'automatic FOV default');
       for (const aspect of [32/9, 21/9, 16/9, 16/10, 4/3, 1, 9/16, 1/4]) {
@@ -627,7 +643,7 @@ function harness() {
     die();
     check(state === 'over' && document.querySelector('#over.show'), 'game over');
     key('Space', ' ');
-    check(state === 'playing' && score === 0, 'restart');
+    check(state === 'playing' && score === 0 && !deployment, 'instant restart');
     tick();
     const canvas = renderer.domElement;
     check(canvas.clientWidth === innerWidth && canvas.clientHeight === innerHeight, 'canvas fit');
