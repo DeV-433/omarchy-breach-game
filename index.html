@@ -1181,6 +1181,7 @@ function mergeGeometries(geometries) {
 const { clamp, damp } = THREE.MathUtils;
 const DARK = PALETTE.mode === 'dark';
 const HALF = 28;                 // inner half-size of the arena
+const arenaDiagonal = Math.ceil(2 * HALF * Math.SQRT2);
 const EYE = 1.6, PLAYER_R = 0.55, SPAWN_Z = 16;
 const col = c => new THREE.Color(c);
 const mix = (a, b, t) => col(a).lerp(col(b), t);
@@ -2609,6 +2610,12 @@ const relayRange = 8, relayCooldown = 24;
 const relays = [[0,-22],[22,0],[0,22],[-22,0]].map(([x,z]) => ({x,z,cool:0,pulse:0}));
 const lifts = [[21,21],[-21,21],[-21,-21],[21,-21]];
 let surge = 0;
+// Keep spawn markers, turrets and supply crates off the interactive floor tiles.
+function nearStation(x,z) {
+  for (const r of relays) if ((r.x-x)**2 + (r.z-z)**2 < 2.75**2) return true;
+  for (const [lx,lz] of lifts) if ((lx-x)**2 + (lz-z)**2 < 2.75**2) return true;
+  return false;
+}
 function buildStations() {
   const deck = [], lights = [];
   for (const lift of [false,true]) {
@@ -2690,9 +2697,10 @@ function pulseRelay(r) {
   // Snapshot the list because kills can spawn drones or clear the sector.
   for (const e of [...enemies]) {
     const dx = e.x-r.x, dz = e.z-r.z, d = Math.hypot(dx,dz);
-    if (!e.active || d > relayRange || !lineOfSight(r.x,1.6,r.z,e.x,e.y || 1.3,e.z)) continue;
+    const y = e.y || (e.def.y0 + e.def.y1)*.5;
+    if (!e.active || d > relayRange || !lineOfSight(r.x,1.6,r.z,e.x,y,e.z)) continue;
     if (!e.def.boss) e.stun = Math.max(.7,e.stun);
-    damageEnemy(e,stats.damage*5,false,e.x,e.y || 1.3,e.z,false,dx/(d||1),dz/(d||1));
+    damageEnemy(e,stats.damage*5,false,e.x,y,e.z,false,dx/(d||1),dz/(d||1));
   }
 }
 
@@ -2807,11 +2815,17 @@ function rayEnemy(ox, oy, oz, dx, dy, dz, e) {
   }
   return t;
 }
-// The nearest part of an enemy to the player, across the ground.
-function nearestPart(e) {
-  let d = hyp(e.x - px, e.z - pz);
-  if (e.segs) for (const s of e.segs) d = Math.min(d, hyp(s.x - px, s.z - pz));
-  return d;
+// A crawler can wrap around a barrier. Test the reachable segment itself
+// so an exposed tail still counts even when the head is behind cover.
+function withinStomp(part, y) {
+  return (part.x-px)**2 + (part.z-pz)**2 <= 2.4**2 &&
+    lineOfSight(px,py+.05,pz,part.x,y,part.z);
+}
+function stompTarget(e) {
+  if (py > e.def.y1) return null;
+  if (withinStomp(e,e.y || .5)) return e;
+  if (e.segs) for (const segment of e.segs) if (withinStomp(segment,.34)) return segment;
+  return null;
 }
 // Line of sight is costly, so each enemy refreshes its own ten times a second.
 function canSee(e, y, dt) {
@@ -2936,7 +2950,7 @@ function clearWorld() {
   scars.count = scarIndex = 0;
   scars.visible = false;
   weaponLag.set(0,0);
-  surge = spinRate = 0;
+  surge = 0;
   for (const r of relays) r.cool = r.pulse = 0;
   for (const p of popups) { p.active = false; p.el.style.display = 'none'; }
   pAliveT = pNext = 0;
@@ -2978,10 +2992,10 @@ function startSector(n, restored = null) {
   px = 0; pz = SPAWN_Z; pvx = 0; pvz = 0; yaw = 0; pitch = 0;
   // A fresh sector must start in the same state as its saved checkpoint.
   invuln = dashT = dashCd = jumpBuf = coyote = landT = 0;
-  fireCool = recoil = kickDebt = heat = gunTilt = shellT = adsK = 0;
+  resetWeaponPose();
+  fireCool = kickDebt = adsK = 0;
   walkT = turnVel = strafeIn = roll = shake = 0;
   moving = false;
-  sinceShot = 1;
   combo = comboT = bossAmmoT = _warnLvl = 0;
   hazardT = Infinity;
   speedT = killT = hitT = dmgT = flashT = 0;
@@ -3277,8 +3291,9 @@ function updateJump(dt) {
   py += vy * dt;
   const ground = groundAt(px, pz, Math.max(py, ppy));
   if (py <= ground) {
+    py = ground;
     if (!grounded) land(fall);
-    py = ground; vy = 0; grounded = true; airJumps = stats.airJumps;
+    vy = 0; grounded = true; airJumps = stats.airJumps;
   } else if (py > ground + 0.02) grounded = false;
   eye = EYE + py;
 }
@@ -3291,9 +3306,11 @@ function land(speed) {
   if (speed > -8) return;
   let stomped = 0;
   for (const e of [...enemies]) {
-    if (e.def.boss || !e.active || nearestPart(e) > 2.4) continue;
+    if (e.def.boss || !e.active) continue;
+    const target = stompTarget(e);
+    if (!target) continue;
     e.stun = Math.max(e.stun, 0.5);
-    damageEnemy(e, 45 + stats.damage * 2, false, e.x, 0.6, e.z);
+    damageEnemy(e, 45 + stats.damage * 2, false, target.x, 0.6, target.z);
     stomped++;
   }
   if (!stomped) return;
@@ -3364,8 +3381,14 @@ function fireRound(elapsed = 0) {
   else if (ammo <= magSize() * 0.25) SFX.lowAmmo();
 }
 
+// Keep aim recovery and live tracers independent from the new gun's pose.
+function resetWeaponPose() {
+  heat = shellT = jamT = spinRate = muzzleT = gunTilt = recoil = 0;
+  sinceShot = 1;
+}
 function spendWeapon() {
   popup(`${WEAPONS[weapon].name} SPENT`, 0, 0, 0, WEAPONS[weapon].color, true);
+  resetWeaponPose();
   weapon = null;
   ammo = rifleMag;
   reloading = false; overcharged = false;
@@ -3416,11 +3439,12 @@ function cacheSpot(near = 12, far = 30) {
   for (let pass = 0; pass < 3; pass++) for (let i = 0; i < 120; i++) {
     const x = (random() * 2 - 1) * (HALF - 3), z = (random() * 2 - 1) * (HALF - 3), d = hyp(x - px, z - pz);
     if (pass < 2 && (d < near || d > far)) continue;
-    if (nearBox(x, z, pass < 2 ? 2 : 1)) continue;
+    if (nearBox(x, z, pass < 2 ? 2 : 1) || nearStation(x,z)) continue;
     if (pass < 1 && !lineOfSight(px, eye, pz, x, 1, z)) continue;
     return { x, z };
   }
-  return { x: 0, z: 0 };
+  // The center can contain a solid pillar. The outside service lane is clear.
+  return { x: px > 0 ? -HALF+3 : HALF-3, z: clamp(pz,-HALF+3,HALF-3) };
 }
 
 // Reloading: R starts it (an empty magazine starts it by itself). R again while the cursor is in
@@ -3777,7 +3801,7 @@ function spawnSpot(minDist, near) {
     } else { x = (random() * 2 - 1) * (HALF - 3); z = (random() * 2 - 1) * (HALF - 3); }
     if (Math.abs(x) > HALF - 2.5 || Math.abs(z) > HALF - 2.5) continue;
     if (hyp(x - px, z - pz) < minDist) continue;
-    if (nearBox(x, z, 1.6) || relays.some(r => (r.x-x)**2+(r.z-z)**2 < 4)) continue;
+    if (nearBox(x, z, 1.6) || nearStation(x,z)) continue;
     return { x, z };
   }
   return { x: px > 0 ? -HALF + 4 : HALF - 4, z: pz > 0 ? -HALF + 4 : HALF - 4 };
@@ -3858,7 +3882,11 @@ function updateEnemies(dt) {
     e.flash = Math.max(0, e.flash - dt * 6);
     e.pop = Math.max(0, e.pop - dt * 3);
     const dx = px - e.x, dz = pz - e.z, dist = hyp(dx, dz) || 0.001, nx = dx / dist, nz = dz / dist;
-    if (e.stun > 0) {
+    const stunned = e.stun > 0;
+    if (stunned) {
+      // A turret cannot sweep while disabled. Discard the pre-stun angle
+      // so walking across its path during a pulse never counts as a hit.
+      if (e.type === 'turret') e.prevD = NaN;
       e.stun -= dt;
       e.vx = damp(e.vx, 0, 3, dt); e.vz = damp(e.vz, 0, 3, dt);
       if (e.type === 'sniper' && e.mode === 'aim') { e.mode = 'approach'; e.locked = false; e.fireT = 1; }
@@ -3889,7 +3917,7 @@ function updateEnemies(dt) {
     // Test the attempted move before the safety gap pushes the model
     // away. Otherwise a stationary player can never be touched by a drone.
     const contact = e.type === 'boss' ? od < e.def.r + PLAYER_R : od < keep;
-    if (e.type !== 'charger' && e.type !== 'turret' && e.type !== 'crawler' && contact && e.cool <= 0 && py < reach) {
+    if (!stunned && e.type !== 'charger' && e.type !== 'turret' && e.type !== 'crawler' && contact && e.cool <= 0 && py < reach) {
       e.cool = 1;
       damagePlayer(e.type === 'drone' ? 10 : e.type === 'boss' ? 15 : 18, e.x, e.z);
       e.vx = -nx * 10; e.vz = -nz * 10;
@@ -4025,7 +4053,7 @@ function aiTurret(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
   const live = e.modeT > 1.4, sweep = (0.85 + 0.02 * n) * e.beamDir;
   e.beamA += sweep * dt * (live ? 1 : 0.15);
   const sx = Math.sin(e.beamA), sz = Math.cos(e.beamA);
-  e.beamLen = rayWorld(e.x + sx * 0.5, 0.45, e.z + sz * 0.5, sx, 0, sz, 45) + 0.5;
+  e.beamLen = rayWorld(e.x + sx * 0.5, 0.45, e.z + sz * 0.5, sx, 0, sz, arenaDiagonal) + 0.5;
   if (live) {
     let d = Math.atan2(dx, dz) - e.beamA;
     d = Math.atan2(Math.sin(d), Math.cos(d));
@@ -4168,7 +4196,7 @@ function startRush(e) {
 function clearSpotNear(x0, z0) {
   for (let i = 0; i < 30; i++) {
     const x = x0 + (random() * 2 - 1) * 4, z = z0 + (random() * 2 - 1) * 4;
-    if (Math.abs(x) > HALF - 2 || Math.abs(z) > HALF - 2 || nearBox(x, z, 1.2) || hyp(x - px, z - pz) < 4) continue;
+    if (Math.abs(x) > HALF - 2 || Math.abs(z) > HALF - 2 || nearBox(x, z, 1.2) || nearStation(x,z) || hyp(x - px, z - pz) < 4) continue;
     return { x, z };
   }
   return null;
@@ -4411,8 +4439,8 @@ function updatePickups(dt) {
     if (!p.active) continue;
     p.t += dt;
     const dx = px - p.x, dz = pz - p.z, d = hyp(dx, dz);
-    if (hp < stats.maxHp && (d < 5 || phase === 'cleared')) { const k = Math.min(1, dt * 14 / Math.max(d, 0.1)); p.x += dx * k; p.z += dz * k; }
-    if (d < 1.1 && hp < stats.maxHp) {
+    if (py < 2 && hp < stats.maxHp && (d < 5 || phase === 'cleared')) { const k = Math.min(1, dt * 14 / Math.max(d, 0.1)); p.x += dx * k; p.z += dz * k; }
+    if (py < 2 && d < 1.1 && hp < stats.maxHp) {
       p.active = false;
       p.mesh.visible = false;
       const repair = Math.min(15, stats.maxHp - hp);
@@ -4427,7 +4455,7 @@ function updatePickups(dt) {
     if (!d.active) continue;
     d.t += dt;
     const dx = px - d.x, dz = pz - d.z, dist = hyp(dx, dz);
-    if (dist < 3.5) { const k = Math.min(1, dt * 8 / Math.max(dist, 0.1)); d.x += dx * k; d.z += dz * k; }
+    if (py < 2 && dist < 3.5) { const k = Math.min(1, dt * 8 / Math.max(dist, 0.1)); d.x += dx * k; d.z += dz * k; }
     if (dist < 1.2 && py < 2) { d.active = false; d.group.visible = false; equip(d.kind); }
     else if (d.t > 20) { d.active = false; d.group.visible = false; }
   }
@@ -4461,7 +4489,7 @@ function updateAmmo(dt) {
     if (!d.active) continue;
     d.t += dt;
     const dx = px - d.x, dz = pz - d.z, dist = hyp(dx, dz);
-    if (reserve < stats.mag * MAX_MAGS && dist < 4) { const k = Math.min(1, dt * 10 / Math.max(dist, 0.1)); d.x += dx * k; d.z += dz * k; }
+    if (py < 2 && reserve < stats.mag * MAX_MAGS && dist < 4) { const k = Math.min(1, dt * 10 / Math.max(dist, 0.1)); d.x += dx * k; d.z += dz * k; }
     if (dist < 1.1 && py < 2 && reserve < stats.mag * MAX_MAGS) {
       d.active = false; d.group.visible = false;
       const n = Math.round(stats.mag * 1.5);
@@ -4496,6 +4524,7 @@ function dropWeapon(x, z) {
 function equip(kind) {
   const w = WEAPONS[kind];
   if (!weapon) rifleMag = ammo;
+  resetWeaponPose();
   weapon = kind;
   ammo = magSize(); modReserve = magSize() * 2; reloading = false; overcharged = false; fireCool = 0; emerg = null;
   popup(`${w.name} · UNTIL SECTOR END`, 0, 0, 0, w.color, true);
@@ -4685,7 +4714,7 @@ function drawEnemies(live, alpha) {
       const warm = e.modeT < 1.4, sx = Math.sin(e.beamA), sz = Math.cos(e.beamA), len = Math.max(0.1, e.beamLen - 0.5);
       e.beam.position.set(e.x + sx * 0.5, 0.45, e.z + sz * 0.5);
       e.beamFloor.position.set(e.x + sx * 0.5, 0.03, e.z + sz * 0.5);
-      for (const m of [e.beam, e.beamFloor]) { m.rotation.y = e.beamA; m.scale.z = len; m.visible = true; }
+      for (const m of [e.beam, e.beamFloor]) { m.rotation.y = e.beamA; m.scale.z = len; m.visible = e.stun <= 0; }
       // Warming up, the beam flickers faintly where it will sweep; live, it burns.
       e.beamMat.opacity = warm ? (Math.sin(time * 30) > 0 ? 0.3 : 0.1) : 0.85 + Math.sin(time * 40) * 0.1;
       e.floorMat.opacity = warm ? 0.08 : 0.28;
@@ -4729,7 +4758,7 @@ function drawEnemies(live, alpha) {
         const l = hyp(lx, ly, lz) || 1;
         lx /= l; ly /= l; lz /= l;
         // It stops short of the player's eyes, where a beam straight at the camera would fill the view.
-        let len = rayWorld(e.x, 3.0, e.z, lx, ly, lz, 70);
+        let len = rayWorld(e.x, 3.0, e.z, lx, ly, lz, arenaDiagonal);
         const tEye = (px - e.x) * lx + (eye - 3.0) * ly + (pz - e.z) * lz;
         const miss = hyp(e.x + lx * tEye - px, 3.0 + ly * tEye - eye, e.z + lz * tEye - pz);
         if (miss < 1.5 && tEye > 0) len = Math.max(0.1, Math.min(len, tEye - Math.sqrt(2.25 - miss * miss)));
@@ -5262,7 +5291,7 @@ function drawRadar() {
     c.lineWidth = 3; c.stroke(); c.lineWidth = 2;
   }
   for (const e of enemies) {
-    if (e.type !== 'turret' || e.modeT < 1.4) continue;
+    if (e.type !== 'turret' || e.modeT < 1.4 || e.stun > 0) continue;
     plot(e.x + Math.sin(e.beamA) * e.beamLen, e.z + Math.cos(e.beamA) * e.beamLen);
     const ex = _rx, ey = _ry;
     plot(e.x, e.z);
