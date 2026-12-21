@@ -37,6 +37,8 @@ Breach then appears in Game Vibes in the app launcher (Super + Space).
 
 ## What's in it
 
+- **Precision shots.** Aim at the glowing eye on a gunner, sniper, Bulwark, Thumper or Warden for double damage. A Lucky Strike deals triple damage instead. A Bulwark’s shield still blocks frontal shots unless you use the railgun.
+- **Upgrade cards.** The striped segment shows the level you’ll gain. The numbers show how a stat changes if you pick that card.
 - **Sectors and bosses.** Waves of enemies teleport in, with a warning before each one arrives. Clear a sector to pick one of three upgrades. Every fifth sector holds a boss: a Warden at sectors 5, 15, 25…, the Thumper at 10, 20, 30….
 - **Enemies.** Drones, gunners, chargers, brutes that split when killed, crawlers that slither along the ground and rear up to bite, lancers that aim a laser before firing, bulwarks that hide behind shields, and, once the first Warden falls, mini-thumpers that rush to your side and blast a short-range shockwave along the floor.
 - **Wardens.** Bosses that fire fans and spirals of shots, summon minions, sweep a towering laser wall across the arena (too tall to jump: run for its gap or dash through it), and drop turrets that sweep beams along the floor.
