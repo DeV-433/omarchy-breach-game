@@ -418,10 +418,11 @@
       <tr><td class="key">← → / ↑ ↓</td><td>Turn / move without a mouse</td></tr>
       <tr><td class="key">Click / F</td><td>Hold to fire</td></tr>
       <tr><td class="key">Right click</td><td>Hold to zoom and steady your aim</td></tr>
-      <tr><td class="key">Space</td><td>Jump or stomp an enemy</td></tr>
+      <tr><td class="key">Space</td><td>Jump or stomp · pink pads boost jumps</td></tr>
       <tr><td class="key">Shift</td><td>Dash through attacks</td></tr>
       <tr><td class="key">R</td><td>Reload. Tap again in the bright zone for a perfect reload.</td></tr>
       <tr><td class="key">E</td><td>Nova blast, charged by kills</td></tr>
+      <tr><td class="key">Cyan relay</td><td>Collect for +35% damage or shoot to blast</td></tr>
       <tr><td class="key">1 2 3</td><td>Choose an upgrade</td></tr>
       <tr><td class="key">N</td><td>Discard saved run on title screen</td></tr>
       <tr><td class="key">[ ]</td><td>Adjust mouse sensitivity</td></tr>
@@ -1179,7 +1180,7 @@ function mergeGeometries(geometries) {
 
 const { clamp, damp } = THREE.MathUtils;
 const DARK = PALETTE.mode === 'dark';
-const HALF = 22;                 // inner half-size of the arena
+const HALF = 28;                 // inner half-size of the arena
 const EYE = 1.6, PLAYER_R = 0.55, SPAWN_Z = 16;
 const col = c => new THREE.Color(c);
 const mix = (a, b, t) => col(a).lerp(col(b), t);
@@ -1398,13 +1399,14 @@ const blurKernel = new THREE.Vector3();
 let blurPass, screenCopy;
 let gunScene, rig, gun, coils, muzzleFlash, muzzleLight, composer, gunMag, ammoStrip, ammoMat;
 const AMMO_COLORS = {};
-let coverMeshes = [], coverEdges = [], halo, halo2, motes, stars;
+let coverMesh, coverEdges, halo, halo2, motes, stars;
 const pools = {}, markers = [], bullets = [], tracers = [], pickups = [], popups = [], weaponDrops = [], gunMods = {}, ammoDrops = [];
 const cache = { active: false, x: 0, z: 0, t: 0 };
 const lwalls = [];
 let lwTex = null;        // the Warden's laser walls
 const quakes = [];        // shockwave rings rolling across the floor
-let stormSpin;
+let stormSpin, bolt, breech, spinRate = 0;
+const coolingRings = [], panels = {};
 const instancePose = new THREE.Matrix4();
 let boltCores, boltHalos, bloomPass, floorMaterial, repaintDistrict;
 let lastActivity = performance.now();
@@ -1598,7 +1600,7 @@ function district() {
       c.restore();
     }
   });
-  bay.repeat.x = 5;
+  bay.repeat.x = 6;
   return {lights, plating, bay};
 }
 
@@ -1672,9 +1674,9 @@ function build() {
   const canvas = renderer.domElement;
 
   // Lights for an arena: the sun covers all of it, and its shadows fit the walls.
-  sun.position.set(14, 30, 10);
-  sun.shadow.mapSize.set(1024, 1024);
-  Object.assign(sun.shadow.camera, { left: -28, right: 28, top: 28, bottom: -28, near: 1, far: 90 });
+  sun.position.set(21, 45, 15);
+  sun.shadow.mapSize.set(1536, 1536); // preserve texel density across the wider footprint
+  Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 110 });
   sun.shadow.camera.updateProjectionMatrix();
 
   // Floor: unlit, the page's own colour, with shadows and two grids over it.
@@ -1725,16 +1727,17 @@ function build() {
   G.boxEdges = new THREE.EdgesGeometry(G.box);
   const coverMat = new THREE.MeshStandardMaterial({map: plating, roughness: .72, emissiveMap: plating, emissive: '#ffffff', emissiveIntensity: .25});
   const coverEdge = new THREE.LineBasicMaterial({ color: DARK ? hot(PALETTE.accent, 2) : mix(PALETTE.accent, '#000000', 0.1) });
-  for (let i = 0; i < 28; i++) {
-    const m = new THREE.Mesh(G.box, coverMat);
-    m.castShadow = m.receiveShadow = true;
-    m.visible = false;
-    const e = new THREE.LineSegments(G.boxEdges, coverEdge);
-    e.visible = false;
-    scene.add(m, e);
-    coverMeshes.push(m);
-    coverEdges.push(e);
-  }
+  // All cover shares one solid pass, one shadow pass and one outline buffer.
+  const coverCapacity = 40;
+  coverMesh = new THREE.InstancedMesh(G.box, coverMat, coverCapacity);
+  coverMesh.castShadow = coverMesh.receiveShadow = true;
+  coverMesh.count = 0;
+  const lines = new THREE.BufferGeometry();
+  lines.setAttribute('position', new THREE.BufferAttribute(new Float32Array(coverCapacity*G.boxEdges.attributes.position.count*3),3));
+  coverEdges = new THREE.LineSegments(lines,coverEdge);
+  coverMesh.frustumCulled = coverEdges.frustumCulled = false;
+  scene.add(coverMesh,coverEdges);
+  buildStations();
 
   // The skyline: monoliths beyond the walls, a halo overhead, stars in a dark theme.
   const towerMat = new THREE.MeshBasicMaterial({map: lights, fog: false});
@@ -2011,19 +2014,19 @@ function build() {
   const glowMat = new THREE.MeshStandardMaterial({ color: col(PALETTE.accent), emissive: col(PALETTE.accent), emissiveIntensity: DARK ? 1.1 : 0.6 });
   const part = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); gun.add(m); return m; };
   part(new THREE.BoxGeometry(0.13, 0.15, 0.48), metal, 0, 0, 0);
-  part(new THREE.BoxGeometry(0.1, 0.06, 0.3), dark, 0, 0.1, -0.02);
+  bolt = part(new THREE.BoxGeometry(0.1, 0.06, 0.3), dark, 0, 0.1, -0.02);
   part(new THREE.BoxGeometry(0.035, 0.025, 0.42), glowMat, 0, 0.14, -0.02);
   part(new THREE.BoxGeometry(0.02, 0.06, 0.3), glowMat, 0.07, 0, 0.02);
   part(new THREE.CylinderGeometry(0.034, 0.04, 0.42, 12).rotateX(Math.PI / 2), dark, 0, 0.015, -0.42);
   const grip = part(new THREE.BoxGeometry(0.085, 0.2, 0.1), dark, 0, -0.15, 0.13);
   grip.rotation.x = 0.3;
   coils = new THREE.MeshStandardMaterial({ color: col(PALETTE.accent), emissive: col(PALETTE.accent), emissiveIntensity: 0.5 });
-  for (let i = 0; i < 3; i++) part(new THREE.TorusGeometry(0.055, 0.016, 6, 16), coils, 0, 0.015, -0.3 - i * 0.075);
+  for (let i = 0; i < 3; i++) coolingRings.push(part(new THREE.TorusGeometry(.055,.016,6,16),coils,0,.015,-.3-i*.075));
   // The magazine drops out on a reload; the strip along the top shows the rounds left.
   gunMag = part(new THREE.BoxGeometry(0.075, 0.17, 0.1), dark, 0, -0.15, -0.08);
   gunMag.add(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.025, 0.06), glowMat));
   gunMag.children[0].position.y = -0.04;
-  for (const k of ['accent', 'yellow', 'red', 'foreground']) AMMO_COLORS[k] = col(PALETTE[k]);
+  for (const k of ['accent', 'yellow', 'red', 'foreground', 'cyan']) AMMO_COLORS[k] = col(PALETTE[k]);
   for (const k in WEAPONS) AMMO_COLORS[k] = col(WEAPONS[k].color);
   ammoMat = new THREE.MeshStandardMaterial({ color: col(PALETTE.accent), emissive: col(PALETTE.accent), emissiveIntensity: DARK ? 0.9 : 0.6 });
   ammoStrip = part(new THREE.BoxGeometry(0.035, 0.025, 0.42), ammoMat, 0, 0.148, -0.02);
@@ -2077,14 +2080,25 @@ function build() {
     }
     panel(graphite,0,0,.245,.102,.104,.022);
     halo(enamel,0,0,.258,.042,.009);
-    halo(ice,0,0,.265,.029,.004);
-    panel(ice,0,0,.266,.019,.019,.009,Math.PI/4);
     for (let i=0;i<7;i++) panel(graphite,0,.161,.16-i*.05,.039,.004,.008);
   }));
+  // A rotating shutter on the back of the receiver stays visible in ADS.
+  breech = inlays((panel, halo) => {
+    const white = new THREE.Color(1,1,1);
+    halo(white,0,0,0,.029,.004);
+    halo(white,0,0,.005,.04,.005);
+    panel(white,0,0,0,.019,.019,.009,Math.PI/4);
+    for (let i=0;i<4;i++) {
+      const a = i*Math.PI/2;
+      panel(white,Math.cos(a)*.036,Math.sin(a)*.036,0,.012,.006,.006,a);
+    }
+  });
+  gun.add(breech);
   for (const [key, group] of Object.entries(gunMods)) {
     const neon = hot(WEAPONS[key].color, 1.65);
-    group.add(inlays((panel, halo) => {
-      for (const s of [-1,1]) {
+    panels[key] = [];
+    for (const s of [-1,1]) {
+      const side = inlays(panel => {
         if (key === 'scatter') {
           panel(graphite,s*.105,.018,-.08,.074,.16,.34,s*.16);
           for (let i=0;i<3;i++) panel(neon,s*.11,.062-i*.04,.094,.058,.019,.012,s*.16);
@@ -2100,9 +2114,10 @@ function build() {
             panel(neon,s*.12,.117,z,.036,.018,.057,-s*.6);
           }
         }
-      }
-      halo(neon,0,0,.271,.04,.005);
-    }));
+      });
+      panels[key].push(side);
+      group.add(side);
+    }
   }
   for (const k in gunMods) { gunMods[k].visible = false; gun.add(gunMods[k]); }
   muzzleFlash = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.15), new THREE.MeshBasicMaterial({ map: dot, color: DARK ? hot(mix(PALETTE.accent, PALETTE.foreground, 0.5), 1.2) : col(PALETTE.accent), transparent: true, depthWrite: false, blending: DARK ? THREE.AdditiveBlending : THREE.NormalBlending }));
@@ -2588,20 +2603,141 @@ function layoutFor(n) {
   return LAYOUTS[key];
 }
 
+// Cyan relays can be collected or detonated. The corner pads only boost
+// deliberate jumps, so running through a corner never takes control away.
+const relayRange = 8, relayCooldown = 24;
+const relays = [[0,-22],[22,0],[0,22],[-22,0]].map(([x,z]) => ({x,z,cool:0,pulse:0}));
+const lifts = [[21,21],[-21,21],[-21,-21],[21,-21]];
+let surge = 0;
+function buildStations() {
+  const deck = [], lights = [];
+  for (const lift of [false,true]) {
+    const color = lift ? PALETTE.magenta : PALETTE.cyan;
+    const tile = surface(256,256,c => {
+      c.translate(128,128);
+      c.fillStyle = mix(PALETTE.background,color,.14).getStyle();
+      c.beginPath(); c.arc(0,0,116,0,Math.PI*2); c.fill();
+      c.strokeStyle = color;
+      for (const [r,w] of [[117,4],[95,10],[75,2]]) {
+        c.lineWidth = w;
+        c.setLineDash(r === 95 ? [31,6.3] : []);
+        c.beginPath(); c.arc(0,0,r,0,Math.PI*2); c.stroke();
+      }
+      c.lineWidth = 10;
+      const glyph = lift ? 'M-42 4L0-24 42 4 M-42 34L0 6 42 34' : 'M6-50L-32 6H-6L-10 49 32-8H8Z';
+      c.stroke(new Path2D(glyph));
+    });
+    const tiles = [];
+    for (let i=0; i<4; i++) {
+      const x = lift ? lifts[i][0] : relays[i].x, z = lift ? lifts[i][1] : relays[i].z;
+      const angle = Math.atan2(-x,-z);
+      tiles.push(new THREE.PlaneGeometry(4.4,4.4).rotateX(-Math.PI/2).rotateY(angle).translate(x,.018,z));
+      // Approach lights lead out from the central combat lanes.
+      for (let j=0;j<4;j++) for (const side of [-1,1]) {
+        const strip = new THREE.BoxGeometry(.12,.018,.62).translate(side*1.25,.022,2.6+j*.95).rotateY(angle).translate(x,0,z);
+        (lift ? deck : lights).push(strip);
+      }
+    }
+    scene.add(new THREE.Mesh(mergeGeometries(tiles),new THREE.MeshBasicMaterial({map:tile,alphaTest:.5})));
+  }
+  const frame = [], core = new THREE.OctahedronGeometry(.62);
+  const cage = new THREE.EdgesGeometry(core), wire = new THREE.LineBasicMaterial({color:PALETTE.foreground});
+  const ring = new THREE.RingGeometry(.94,1,64).rotateX(-Math.PI/2);
+  for (const r of relays) {
+    const angle = Math.atan2(-r.x,-r.z);
+    // Portal frames are set into the perimeter, outside the walkable area.
+    for (const side of [-1,1]) {
+      frame.push(new THREE.BoxGeometry(1.1,9,1.2).translate(side*3,4.5,-6.65).rotateY(angle).translate(r.x,0,r.z));
+      lights.push(new THREE.BoxGeometry(.22,8,.16).translate(side*3,4.5,-5.98).rotateY(angle).translate(r.x,0,r.z));
+    }
+    frame.push(new THREE.BoxGeometry(7,1.5,1.2).translate(0,8.4,-6.65).rotateY(angle).translate(r.x,0,r.z));
+    for (let j=-2;j<=2;j++) lights.push(new THREE.BoxGeometry(.46,.85,.16).rotateZ(-.4).translate(j*.88,8.4,-5.98).rotateY(angle).translate(r.x,0,r.z));
+    r.core = new THREE.Mesh(core,new THREE.MeshBasicMaterial({color:DARK ? hot(PALETTE.cyan,1.55) : col(PALETTE.cyan)}));
+    r.core.position.set(r.x,1.6,r.z);
+    r.cage = new THREE.LineSegments(cage,wire);
+    r.cage.scale.setScalar(1.42);
+    r.core.add(r.cage);
+    r.wave = new THREE.Mesh(ring.clone(),new THREE.MeshBasicMaterial({color:PALETTE.cyan,transparent:true,depthWrite:false}));
+    r.wave.position.set(r.x,.06,r.z);
+    r.wave.visible = false;
+    scene.add(r.core,r.wave);
+  }
+  scene.add(new THREE.Mesh(mergeGeometries(frame),new THREE.MeshStandardMaterial({color:PALETTE.muted})));
+  for (const [parts,color] of [[lights,PALETTE.cyan],[deck,PALETTE.magenta]]) {
+    scene.add(new THREE.Mesh(mergeGeometries(parts),new THREE.MeshBasicMaterial({color:DARK ? hot(color,1.5) : col(color)})));
+  }
+}
+
+function updateRelays(dt) {
+  surge = Math.max(0,surge-dt);
+  for (const r of relays) {
+    r.cool = Math.max(0,r.cool-dt);
+    r.pulse = Math.max(0,r.pulse-dt);
+    if (r.cool || py > 1.9 || phase === 'cleared' || (px-r.x)**2+(pz-r.z)**2 > 1.7**2) continue;
+    r.cool = relayCooldown;
+    surge = 6;
+    burst(r.x,1,r.z,PALETTE.cyan,30,6);
+    popup('SURGE  +35% DAMAGE',0,0,0,PALETTE.cyan,true);
+    SFX.equip();
+  }
+}
+
+function pulseRelay(r) {
+  r.cool = relayCooldown;
+  r.pulse = .4;
+  burst(r.x,1.6,r.z,PALETTE.cyan,56,11);
+  worldSound(SFX.quakeBlast,r.x,1.6,r.z);
+  // Snapshot the list because kills can spawn drones or clear the sector.
+  for (const e of [...enemies]) {
+    const dx = e.x-r.x, dz = e.z-r.z, d = Math.hypot(dx,dz);
+    if (!e.active || d > relayRange || !lineOfSight(r.x,1.6,r.z,e.x,e.y || 1.3,e.z)) continue;
+    if (!e.def.boss) e.stun = Math.max(.7,e.stun);
+    damageEnemy(e,stats.damage*5,false,e.x,e.y || 1.3,e.z,false,dx/(d||1),dz/(d||1));
+  }
+}
+
+function drawRelays() {
+  for (const r of relays) {
+    r.core.visible = !r.cool;
+    if (!r.cool && !reducedMotion.matches) {
+      r.core.rotation.y = time*1.5;
+      r.cage.rotation.z = time*.8;
+    }
+    r.wave.visible = r.cool > 0;
+    if (r.cool && !r.pulse) {
+      r.wave.scale.setScalar(1.6);
+      r.wave.material.opacity = .55;
+      const n = Math.floor(64*(1-r.cool/relayCooldown));
+      r.wave.geometry.setDrawRange(0,n*6);
+    } else if (r.pulse) {
+      r.wave.geometry.setDrawRange(0,Infinity);
+      r.wave.scale.setScalar(relayRange*(1-(r.pulse/.4)**3));
+      r.wave.material.opacity = r.pulse*2;
+    }
+  }
+}
+
 function buildArena(layout) {
   const blocks = layout.blocks();
   boxes = walls.slice();
-  coverMeshes.forEach((m, i) => {
-    const b = blocks[i];
-    m.visible = coverEdges[i].visible = !!b;
-    if (!b) return;
-    const [x, z, w, d, h] = b;
-    m.position.set(x, h / 2, z);
-    m.scale.set(w, h, d);
-    coverEdges[i].position.copy(m.position);
-    coverEdges[i].scale.copy(m.scale);
+  // Alternate low vaults and tall windbreaks around the perimeter. Leave
+  // the cardinal approaches clear and a continuous lane beside the walls.
+  for (const side of [-1,1]) for (const end of [-1,1]) {
+    blocks.push([side*22,end*10,1.4,5,side === end ? MID : L],
+      [side*10,end*22,5,1.4,side === end ? L : MID]);
+  }
+  const matrix = new THREE.Matrix4(), edge = G.boxEdges.attributes.position;
+  const lines = coverEdges.geometry.attributes.position;
+  coverMesh.count = blocks.length;
+  blocks.forEach(([x,z,w,d,h], i) => {
+    coverMesh.setMatrixAt(i,matrix.makeScale(w,h,d).setPosition(x,h/2,z));
+    for (let j=0; j<edge.count; j++) lines.setXYZ(i*edge.count+j,
+      x+w*edge.getX(j), h*(.5+edge.getY(j)), z+d*edge.getZ(j));
     boxes.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2, h });
   });
+  coverMesh.instanceMatrix.needsUpdate = true;
+  lines.needsUpdate = true;
+  coverEdges.geometry.setDrawRange(0,blocks.length*edge.count);
 }
 
 // ---- geometry helpers -----------------------------------------------------------
@@ -2800,6 +2936,8 @@ function clearWorld() {
   scars.count = scarIndex = 0;
   scars.visible = false;
   weaponLag.set(0,0);
+  surge = spinRate = 0;
+  for (const r of relays) r.cool = r.pulse = 0;
   for (const p of popups) { p.active = false; p.el.style.display = 'none'; }
   pAliveT = pNext = 0;
   pLife.fill(0);
@@ -3048,6 +3186,7 @@ function update(dt) {
 
   if (bossBursts) stepBossBursts(dt);
   updatePlayer(dt);
+  updateRelays(dt);
   updateWeapon(dt);
   if (state !== 'playing') return;
   updateDirector(dt);
@@ -3124,7 +3263,12 @@ function updateJump(dt) {
   if (jumpBuf > 0 && (coyote > 0 || airJumps > 0)) {
     const air = coyote <= 0;
     if (air) { airJumps--; burst(px, py + 0.1, pz, PALETTE.cyan, 14, 3, 0.4); }
-    vy = JUMP_V * (air ? 0.9 : 1);
+    const lift = !air && py < .3 && lifts.some(([x,z]) => (px-x)**2+(pz-z)**2 < 2**2);
+    vy = lift ? 16.5 : JUMP_V * (air ? 0.9 : 1);
+    if (lift) {
+      burst(px,.1,pz,PALETTE.magenta,32,7);
+      SFX.rush(false);
+    }
     grounded = false; coyote = 0; jumpBuf = 0;
     SFX.jump(air);
   }
@@ -3331,8 +3475,8 @@ function shoot() {
   else if (weapon === 'rail') { SFX.rail(); flashT = Math.max(flashT, 0.15); }
   else SFX.storm();
   const spread = w?.pellets > 1, count = spread ? w.pellets + (stats.bolts - 1) * 2 : stats.bolts;
-  const dmgBase = stats.damage * (w?.dmg ?? 1) * (overcharged ? OVERCHARGE : 1), pierce = w?.pierce ?? stats.pierce, rail = weapon === 'rail';
-  const color = w ? w.color : overcharged ? PALETTE.yellow : PALETTE.accent;
+  const dmgBase = stats.damage * (w?.dmg ?? 1) * (overcharged ? OVERCHARGE : 1) * (surge ? 1.35 : 1), pierce = w?.pierce ?? stats.pierce, rail = weapon === 'rail';
+  const color = surge ? PALETTE.cyan : w ? w.color : overcharged ? PALETTE.yellow : PALETTE.accent;
   shots += count;
   const steady = 1 - adsK * 0.5;          // aiming down sights halves the spread
   for (let i = 0; i < count; i++) {
@@ -3343,7 +3487,12 @@ function shoot() {
       if (w?.spread) { a += (random() * 2 - 1) * w.spread * steady; p += (random() * 2 - 1) * w.spread * 0.5 * steady; }
     }
     const cp = Math.cos(p), dy = Math.sin(p), dx = -Math.sin(a) * cp, dz = -Math.cos(a) * cp;
-    const tWall = rayWorld(px, eye, pz, dx, dy, dz, 80);
+    let tWall = rayWorld(px, eye, pz, dx, dy, dz, 80), relay = null;
+    for (const r of relays) {
+      if (r.cool) continue;
+      const t = rayCyl(px,eye,pz,dx,dy,dz,r.x,r.z,.58,1,2.2);
+      if (t >= 0 && t < tWall) { relay = r; tWall = t; }
+    }
     const hitList = [];
     for (const e of enemies) {
       const t = rayEnemy(px, eye, pz, dx, dy, dz, e);
@@ -3351,7 +3500,7 @@ function shoot() {
     }
     // Accuracy counts each bolt once, including shield hits. Piercing,
     // stomps and Nova should never inflate it.
-    if (hitList.length) hits++;
+    if (hitList.length || relay) hits++;
     if (hitList.length > 1) hitList.sort((p, q) => p[0] - q[0]);
     let left = 1 + pierce, end = tWall;
     for (const [t, e] of hitList) {
@@ -3367,7 +3516,8 @@ function shoot() {
     }
     const ex = px + dx * end, ey = eye + dy * end, ez = pz + dz * end;
     tracer(ex, ey, ez, color, w?.thick ?? 1);
-    if (left > 0 && end < 80) {
+    if (left > 0 && relay) pulseRelay(relay);
+    else if (left > 0 && end < 80) {
       scar(ex,ey,ez,rail ? .94 : spread ? .28 : .46);
       burst(ex, ey, ez, color, spread ? 2 : 5, 4, 0.3);
       if (end < 30 && due('wall', 0.06)) worldSound(SFX.wallHit, ex, ey, ez);
@@ -3627,7 +3777,7 @@ function spawnSpot(minDist, near) {
     } else { x = (random() * 2 - 1) * (HALF - 3); z = (random() * 2 - 1) * (HALF - 3); }
     if (Math.abs(x) > HALF - 2.5 || Math.abs(z) > HALF - 2.5) continue;
     if (hyp(x - px, z - pz) < minDist) continue;
-    if (nearBox(x, z, 1.6)) continue;
+    if (nearBox(x, z, 1.6) || relays.some(r => (r.x-x)**2+(r.z-z)**2 < 4)) continue;
     return { x, z };
   }
   return { x: px > 0 ? -HALF + 4 : HALF - 4, z: pz > 0 ? -HALF + 4 : HALF - 4 };
@@ -4655,6 +4805,43 @@ function viewZoom(aspect, baseFov, fit) {
   return tangent / Math.tan(limited * halfDegree);
 }
 
+// Mechanisms follow the shot clock rather than the frame count. All moving
+// parts are local to the receiver, leaving the camera and aiming ray alone.
+function cycleWeapon(live, reloadProgress) {
+  const motion = !reducedMotion.matches;
+  const cycle = Math.min(1,sinceShot/(stats.fireInterval*(W()?.rate ?? 1)));
+  const slide = motion && cycle < 1 ? Math.sin(Math.PI*Math.sqrt(cycle)) : 0;
+  const reload = reloading && motion ? Math.sin(Math.PI*reloadProgress) : 0;
+  const vent = motion ? Math.max(heat,surge ? 1 : 0) : 0;
+  bolt.position.z = -.02 + .088*slide + .06*reload;
+  breech.position.z = .27+.021*slide;
+  breech.rotation.z = slide*.72 + reload*1.57;
+  const signal = surge ? AMMO_COLORS.cyan : overcharged ? AMMO_COLORS.yellow :
+    weapon ? AMMO_COLORS[weapon] : AMMO_COLORS.accent;
+  const glow = DARK ? (cfg.oled ? 1.45 : 1.7) : 1;
+  breech.material.color.copy(signal).multiplyScalar(glow*(1 + muzzleT*.8 + vent*.3));
+  coils.emissive.copy(signal);
+  for (let i=0;i<coolingRings.length;i++) {
+    const ring = coolingRings[i];
+    ring.position.z = -.3-i*.075-slide*(i+1)*.026;
+    ring.scale.setScalar(1+vent*.16+slide*.12);
+  }
+  for (const key in gunMods) gunMods[key].visible = weapon === key;
+  if (!weapon) return;
+  const pair = panels[weapon];
+  const spread = weapon === 'rail' ? .041*slide : weapon === 'storm' ? .025*vent : .012*reload;
+  const travel = weapon === 'scatter' ? .115*slide + .035*reload : weapon === 'rail' ? .044*slide : .015*slide;
+  for (let i=0;i<2;i++) {
+    const sign = i*2-1;
+    pair[i].position.set(sign*spread,weapon === 'storm' ? spread*.6 : 0,travel);
+    pair[i].rotation.z = -sign*spread*3;
+  }
+  if (weapon === 'storm') {
+    spinRate = damp(spinRate,reloading ? 0 : 2+heat*28+muzzleT*16,9,live);
+    stormSpin.rotation.z += live*spinRate*(motion ? 1 : .12);
+  }
+}
+
 function draw(dt, alpha = 1) {
   adaptResolution(dt);
   updateMusic();
@@ -4671,6 +4858,7 @@ function draw(dt, alpha = 1) {
   motes.rotation.y += dt * 0.01;
   motes.position.y = Math.sin(time * 0.3) * 0.3;
 
+  drawRelays();
   drawEnemies(live, alpha);
 
   // Spawn markers.
@@ -4829,11 +5017,10 @@ function draw(dt, alpha = 1) {
   const ammoK = stats ? clamp(ammo / magSize(), 0, 1) : 1;
   ammoStrip.scale.z = Math.max(0.02, ammoK);
   ammoStrip.position.z = 0.19 - 0.21 * ammoStrip.scale.z;
-  const ammoCol = overcharged ? AMMO_COLORS.yellow : ammoK <= 0.25 ? AMMO_COLORS.red : weapon ? AMMO_COLORS[weapon] : AMMO_COLORS.accent;
+  const ammoCol = ammoK <= .25 ? AMMO_COLORS.red : surge ? AMMO_COLORS.cyan :
+    overcharged ? AMMO_COLORS.yellow : weapon ? AMMO_COLORS[weapon] : AMMO_COLORS.accent;
   ammoMat.color.copy(ammoCol); ammoMat.emissive.copy(ammoCol);
-  coils.emissive.copy(overcharged ? AMMO_COLORS.yellow : weapon ? AMMO_COLORS[weapon] : AMMO_COLORS.accent);
-  for (const k in gunMods) gunMods[k].visible = weapon === k;
-  stormSpin.rotation.z += live * (2 + heat * 28);
+  cycleWeapon(live,rk);
   // The railgun extends beyond the standard barrel.
   muzzleFlash.position.z = weapon === 'rail' ? -.74 : -.66;
   muzzleFlash.visible = muzzleT > 0;
@@ -4877,7 +5064,7 @@ function draw(dt, alpha = 1) {
     cls(ui.ammo, 'empty', !reloading && ammo <= 0);
     cls(ui.ammo, 'low', !reloading && low);
     cls(ui.ammo, 'over', overcharged && !reloading);
-    txt(ui['ammo-state'], emerg ? 'OUT OF AMMO' : scavenging ? 'FIND THE CACHE' : reloading ? 'RELOADING' : overcharged ? 'OVERCHARGED' : !weapon && reserve <= 0 ? 'NO RESERVE' : low ? 'R  RELOAD' : '');
+    txt(ui['ammo-state'], emerg ? 'OUT OF AMMO' : scavenging ? 'FIND THE CACHE' : reloading ? 'RELOADING' : surge ? `SURGE  ${Math.ceil(surge)}s` : overcharged ? 'OVERCHARGED' : !weapon && reserve <= 0 ? 'NO RESERVE' : low ? 'R  RELOAD' : '');
     sty(ui.reload, 'display', state === 'playing' && phase !== 'upgrade' && (reloading || low || emerg || scavenging) ? 'block' : 'none');
     sty(ui['reload-bar'], 'display', reloading || emerg ? 'block' : 'none');
     cls(ui['reload-text'], 'warn', !reloading || jamT > 0 || !!emerg);
@@ -5017,7 +5204,7 @@ const RADAR_RINGS = [1, 0.66, 0.33];
 let _rx = 0, _ry = 0;
 function drawRadar() {
   // Drawn every frame without allocating anything, so it never feeds the garbage collector.
-  const c = rctx, S = 300, R = 146, range = 32, k = R / range;
+  const c = rctx, S = 300, R = 146, range = 40, k = R / range;
   c.clearRect(0, 0, S, S);
   c.save();
   c.translate(S / 2, S / 2);
@@ -5093,6 +5280,16 @@ function drawRadar() {
       c.beginPath(); c.moveTo(_rx, _ry); c.lineTo(0, 0); c.stroke();
       c.globalAlpha = 1;
     }
+    // Keep distant stragglers visible when the player is in an outer lane.
+    if (_rx*_rx+_ry*_ry > (R-5)**2) {
+      const length = hyp(_rx,_ry), x = _rx/length, y = _ry/length;
+      c.beginPath();
+      c.moveTo(x*(R-1), y*(R-1));
+      c.lineTo(x*(R-13)-6*y, y*(R-13)+6*x);
+      c.lineTo(x*(R-13)+6*y, y*(R-13)-6*x);
+      c.closePath(); c.fill();
+      continue;
+    }
     c.beginPath(); c.arc(_rx, _ry, e.def.boss ? 13 : e.type === 'brute' ? 9 : e.type === 'bulwark' ? 8 : 6, 0, Math.PI * 2); c.fill();
     c.strokeStyle = PALETTE.background; c.lineWidth = 1.5; c.stroke();
   }
@@ -5101,6 +5298,17 @@ function drawRadar() {
   c.fillStyle = PALETTE.accent;
   for (const d of ammoDrops) if (d.active) { plot(d.x, d.z); c.fillRect(_rx - 4, _ry - 3, 8, 6); }
   const diamond = r => { c.beginPath(); c.moveTo(_rx, _ry - r); c.lineTo(_rx + r, _ry); c.lineTo(_rx, _ry + r); c.lineTo(_rx - r, _ry); c.closePath(); };
+  c.strokeStyle = PALETTE.cyan;
+  c.lineWidth = 3;
+  for (const r of relays) if (!r.cool) {
+    plot(r.x,r.z); diamond(8); c.stroke();
+  }
+  c.strokeStyle = PALETTE.magenta;
+  for (const [x,z] of lifts) {
+    plot(x,z);
+    c.beginPath(); c.moveTo(_rx-6,_ry+3); c.lineTo(_rx,_ry-4); c.lineTo(_rx+6,_ry+3); c.stroke();
+  }
+  c.fillStyle = PALETTE.accent;
   if (cache.active) {
     plot(cache.x, cache.z);
     c.strokeStyle = PALETTE.accent; c.lineWidth = 3;
@@ -5161,7 +5369,7 @@ function changeSetting(i, dir) {
   SFX.tick(dir > 0 ? 1 : 0);
 }
 function sizeHelp() {
-  const height = sections[section].length ? 560 : 620;
+  const height = sections[section].length ? 560 : 666;
   $('help').style.setProperty('--help-scale', Math.min(1, innerWidth / 570, innerHeight / height));
 }
 function selectSection(index) {
