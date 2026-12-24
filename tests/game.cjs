@@ -7,8 +7,21 @@ const { pathToFileURL } = require('node:url');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
 
+// Hold one real compilation open so even a cached load exercises the overlay.
+function holdCompilation() {
+  const compile = renderer.compileAsync.bind(renderer);
+  renderer.compileAsync = (...args) => {
+    renderer.compileAsync = compile;
+    const ready = compile(...args);
+    return new Promise(resolve => { window.finishCompile = () => resolve(ready); });
+  };
+}
+
 function harness() {
   const check = (ok, msg) => { if (!ok) throw Error(msg); };
+  check(!$('loading') && $('title').classList.contains('show') && state === 'title', 'ready on title');
+  check(!renderer.getRenderTarget() && !blurPass.enabled, 'restore render state after warmup');
+  const warmPrograms = new Set(renderer.info.programs.map(p => p.cacheKey));
   function tick(seconds = 1 / 60) {
     _clock.getDelta = () => seconds;
     frame();
@@ -617,6 +630,7 @@ function harness() {
     }
     key('Space', ' ');
     check(state === 'playing', 'start');
+    check(renderer.info.programs.every(p => warmPrograms.has(p.cacheKey)), 'deployment shaders already warm');
     if (reducedMotion.matches) {
       check(!deployment && camera.position.y === EYE, 'skip deployment for reduced motion');
     } else if (stage === 'round' || stage === 'restore') {
@@ -817,20 +831,36 @@ function harness() {
     fs.copyFileSync(process.env.THREE_JS || path.join(root, '../three.min.js'), path.join(tmp, 'three.min.js'));
     const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
     const file = path.join(dir, 'index.html');
-    fs.writeFileSync(file, html.replace('renderer.setAnimationLoop(frame);', () => '(' + harness + ')();'));
+    const game = html.replace('renderer.setAnimationLoop(frame);', () => '(' + harness + ')();');
     browser = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/chromium',
       args: ['--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
     const errors = [];
     for (const [width, height, light] of [[1260, 540, false], [420, 720, true]]) {
       const page = await browser.newPage({ viewport: { width, height } });
       await page.emulateMedia({ reducedMotion: light ? 'reduce' : 'no-preference' });
+      if (light) await page.addInitScript(() => {
+        const gl = WebGL2RenderingContext.prototype, get = gl.getExtension;
+        gl.getExtension = function(name) {
+          return name === 'KHR_parallel_shader_compile' ? null : get.call(this, name);
+        };
+      });
       page.on('pageerror', error => errors.push(error.message));
       page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
       const palette = light ? { mode: 'light', background: '#eff1f5', foreground: '#4c4f69', accent: '#1e66f5' } : {};
       const url = pathToFileURL(file).href + '#palette=' + encodeURIComponent(JSON.stringify(palette));
       const run = stage => page.evaluate(stage => window.runChecks(stage), stage);
+      fs.writeFileSync(file, game.replace('await warmup();', () => '(' + holdCompilation + ')(); await warmup();'));
       await page.goto(url);
-      // Module evaluation waits for the embedded sound bank to decode.
+      await page.waitForFunction(() => typeof window.finishCompile === 'function');
+      assert.equal(await page.locator('#loading').isVisible(), true);
+      assert.equal(await page.locator('#title').isVisible(), false);
+      assert.equal(await page.locator('#loading i').evaluate(el =>
+        getComputedStyle(el, '::before').animationName === 'none'), light);
+      await page.keyboard.press('Space');
+      await page.mouse.click(width / 2, height / 2);
+      await page.evaluate(() => window.finishCompile());
+      fs.writeFileSync(file, game);
+      // Module evaluation waits for both shader preparation and sound decoding.
       const ready = () => page.waitForFunction(() => typeof window.runChecks === 'function');
       const reload = async () => { await page.reload(); await ready(); };
       await ready();

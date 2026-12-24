@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Breach</title>
-<meta name="version" content="1.2.0">
+<meta name="version" content="1.2.1">
 <link id="web-manifest" href="./manifest.json">
 <meta name="description" content="Neon arena shooter: clear sectors, topple bosses">
 <style>
@@ -141,6 +141,14 @@
     --edge: color-mix(in srgb, var(--accent) 55%, transparent);
     --ink: color-mix(in srgb, var(--foreground) 90%, var(--accent));
   }
+  #loading { background: var(--background, #1a1b26); pointer-events: auto; }
+  #loading section { width: min(62vw, 340px); color: var(--ink); }
+  #loading svg { display: block; width: 100%; transform: skewX(-10deg); filter: drop-shadow(0 3px var(--accent)); }
+  #loading p { margin: 0; font-size: 12px; letter-spacing: .22em; text-transform: uppercase; }
+  #loading i { display: block; height: 3px; margin: 24px 0 14px; background: var(--edge); overflow: hidden; }
+  #loading i::before { content: ""; display: block; width: 40%; height: 100%; background: var(--accent);
+    transform: translateX(75%); animation: scan 1s ease-in-out infinite alternate; }
+  @keyframes scan { from { transform: translateX(0); } to { transform: translateX(150%); } }
   #title {
     place-items: center start; text-align: left;
     background: linear-gradient(90deg, var(--background), var(--glass) 32%, transparent 72%),
@@ -370,9 +378,9 @@
   <p class="dim"><span class="key">1</span> <span class="key">2</span> <span class="key">3</span> or click · <span class="key">← →</span> and <span class="key">Space</span></p>
 </div></div>
 
-<div id="title" class="screen show"><div>
+<div id="title" class="screen"><div>
   <h1 aria-label="Breach">
-    <svg viewBox="0 0 470 96" fill="currentColor" fill-rule="evenodd" aria-hidden="true">
+    <svg id="wordmark" viewBox="0 0 470 96" fill="currentColor" fill-rule="evenodd" aria-hidden="true">
       <path d="M0 4H59L71 16V39L63 47L71 55V80L59 92H0ZM22 23V39H49V23ZM22 56V73H49V56Z"/>
       <path d="M79 4H138L150 16V50L138 61L155 92H130L114 62H101V92H79ZM101 23V43H128V23Z"/>
       <path d="M160 4H225V23H182V38H219V56H182V73H225V92H160Z"/>
@@ -438,6 +446,12 @@
   </div>
   <p><span class="key">Tab</span> switch<span id="adjust-keys"> · <span class="key">↑ ↓</span> select · <span class="key">← →</span> change</span> · <span class="key">Esc</span> close</p>
 </div></div>
+
+<div id="loading" class="screen show" role="status"><section>
+  <svg viewBox="0 0 470 96" aria-hidden="true"><use href="#wordmark"/></svg>
+  <i></i>
+  <p>Loading arena</p>
+</section></div>
 
 <script type="module">
 
@@ -506,6 +520,15 @@ function random() {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }
 
+// Paint the themed loading screen before WebGL setup can block the main thread.
+const preferences = saved.get('settings', null);
+const DARK = PALETTE.mode === 'dark';
+if (DARK && preferences?.oled !== false) document.documentElement.style.setProperty('--background', '#000000');
+const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+const loading = document.getElementById('loading');
+await nextFrame();
+await nextFrame();
+
 // Without WebGL nothing can draw, so say so in the window rather than show a title screen that never starts.
 let renderer;
 try {
@@ -572,6 +595,10 @@ function wasPressed(action) {
   return false;
 }
 addEventListener('keydown', event => {
+  if (loading.isConnected) {
+    if (!event.repeat && event.code === 'Escape' && history.length > 1) history.back();
+    return;
+  }
   if (state === 'help' && event.code === 'Tab') {
     event.preventDefault();
     if (!event.repeat) selectSection(section + (event.shiftKey ? -1 : 1));
@@ -1294,7 +1321,6 @@ function mergeGeometries(geometries) {
 // holds a boss, a Warden and the Thumper by turns. Endless: the score is what is counted, the furthest sector is kept too.
 
 const { clamp, damp } = THREE.MathUtils;
-const DARK = PALETTE.mode === 'dark';
 const HALF = 28;                 // inner half-size of the arena
 const arenaDiagonal = Math.ceil(2 * HALF * Math.SQRT2);
 const EYE = 1.6, PLAYER_R = 0.55, SPAWN_Z = 16;
@@ -1423,7 +1449,7 @@ const cfg = { sens: saved.get('sens', 0.0022) / 0.0022, invert: false, fov: 75, 
 {
   if (!Number.isFinite(cfg.sens)) cfg.sens = 1;
   cfg.sens = clamp(cfg.sens, .25, 3);
-  const s = saved.get('settings', null);
+  const s = preferences;
   if (s && typeof s === 'object') for (const d of SETTINGS) {
     const v = s[d.id];
     if (typeof v !== typeof cfg[d.id] || (!d.bool && !Number.isFinite(v))) continue;
@@ -2351,13 +2377,18 @@ function build() {
     if (m && m.transparent && m.side === THREE.DoubleSide && (m.blending === THREE.AdditiveBlending || ['RingGeometry', 'PlaneGeometry'].includes(o.geometry?.type))) m.forceSinglePass = true;
   });
 
-  // Compile all materials but draw just one example from each identical pool.
-  // Keep the separate lasers, tails and beams of that example in the warmup.
   resized();
+}
+
+async function warmup() {
   const hidden = [];
   for (const root of [scene, gunScene]) root.traverse(o => { if (!o.visible) { hidden.push(o); o.visible = true; } });
-  renderer.compile(scene, camera);
-  renderer.compile(gunScene, camera);
+  // Three polls KHR_parallel_shader_compile when supported. Finish each target
+  // before changing the program associated with a shared material.
+  const compileScenes = () => Promise.all([renderer.compileAsync(scene, camera), renderer.compileAsync(gunScene, camera)]);
+  await Promise.all([compileScenes(), blurPass.compile()]);
+  // Exercise the real passes with one example per pool, including its lasers,
+  // tails and beams. The loading screen covers these throwaway frames.
   for (const pool of [...Object.values(pools), markers, tracers, pickups, weaponDrops, ammoDrops]) {
     for (let i = 1; i < pool.length; i++) {
       const o = pool[i];
@@ -2367,9 +2398,18 @@ function build() {
   }
   renderer.render(scene, camera);
   renderer.render(gunScene, camera);
-  // The bloom pipeline draws into an off-screen target, whose shaders differ from the screen's:
-  // without this, the first shots, drops and enemies each stalled a frame while theirs compiled.
-  if (composer) composer.render();
+  if (composer) {
+    // Bloom uses linear output. Submit its shader variants with the HDR
+    // target bound, then release it before yielding to resize events.
+    await nextFrame();
+    renderer.setRenderTarget(composer.readBuffer);
+    // compileAsync skips the render hook that enables the weapon's blur mask.
+    gunScene.onBeforeRender(renderer);
+    const hdrReady = compileScenes();
+    renderer.setRenderTarget(null);
+    await hdrReady;
+    composer.render();
+  }
   blurPass.enabled = false;
   for (const o of hidden) o.visible = false;
   // The arena root stays at identity. Update visible branches ourselves so
@@ -5816,9 +5856,9 @@ function createTurnBlur() {
       }`
   }));
   triangle.frustumCulled = false;
-  // Compile the direct path before the first turn without allocating a copy.
-  renderer.compile(triangle, camera);
   return {
+    // Compile the direct path before the first turn without allocating a copy.
+    compile: () => renderer.compileAsync(triangle, camera),
     enabled: true, needsSwap: true, setSize() {},
     render(renderer, target, source) {
       uniforms.arena.value = source.texture;
@@ -6063,8 +6103,13 @@ function frame() {
 }
 
 build();
+await warmup();
 reset();
 const clips = await effectsReady;
+await nextFrame();
+frame();
+loading.remove();
+$('title').classList.add('show');
 renderer.setAnimationLoop(frame);
 </script>
 <!-- Breach effects · OpenAI Sound · mono Opus, 48 kHz. Cut map above. -->
