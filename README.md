@@ -1,10 +1,15 @@
-# Breach v1.2.1
+# Breach v1.2.2
 
 A neon arena first-person shooter for [Omarchy](https://omarchy.org)'s Game Vibes. Fight sector after sector of a hostile grid, pick an upgrade after each one, and topple a boss every fifth sector: a Warden and the Thumper by turns. It runs endlessly: your score and the furthest sector you reach are saved, along with your best runs, and a run in progress is saved at the start of every sector so you can pick it up later.
 
 It's one HTML file built on three.js. It takes on your desktop's Omarchy theme, with glowing bloom in dark themes.
 
-## What's new in 1.2.1
+## What's new in 1.2.2
+
+- Light themes use more of the Omarchy palette for the sunset, skyline, arena and weapon details. Shaded floor panels and stronger shadows reduce glare, and jump, reload and boss cues have higher contrast.
+- Both modes now feature stepped rooftops and illuminated antennas in place of the overhead rings and the arcs around the sun.
+
+## 1.2.1
 
 - A themed loading screen appears before WebGL starts and stays up until the first arena frame is ready. It respects reduced motion and OLED settings.
 - Shader preparation uses parallel compilation where the browser supports it. Both the standard and bloom rendering paths warm up before deployment.

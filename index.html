@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Breach</title>
-<meta name="version" content="1.2.1">
+<meta name="version" content="1.2.2">
 <link id="web-manifest" href="./manifest.json">
 <meta name="description" content="Neon arena shooter: clear sectors, topple bosses">
 <style>
@@ -289,6 +289,15 @@
   .jw i { height: 4px; border-radius: 2px; background: var(--jc); box-shadow: 0 0 10px var(--jc), 0 0 0 1px color-mix(in srgb, var(--background) 50%, transparent); }
   .jw span { display: flex; flex-direction: column; align-items: center; font-size: 18px; font-weight: bold; letter-spacing: 5px; color: var(--jc); text-shadow: 0 0 8px var(--background), 0 0 14px var(--jc); transition: transform .08s; }
   #jumpwarn.now .jw span { transform: scale(1.3); }
+  /* Keep time-critical cues legible against both the sky and the shaded deck. */
+  body.light #boss-name, body.light #reload-text:not(:empty), body.light .jw span {
+    background: var(--glass); padding: 3px 8px; text-shadow: none;
+  }
+  body.light #reload-text { width: fit-content; margin: auto; }
+  body.light #reload.above { top: auto; bottom: calc(50% + 40px); }
+  body.light #reload-text.warn, body.light .jw span { color: color-mix(in srgb, var(--foreground) 65%, var(--yellow)); }
+  body.light #jumpwarn.now .jw span { color: color-mix(in srgb, var(--red) 70%, var(--foreground)); }
+  body.light #banner h2 { -webkit-text-stroke: 1px var(--background); }
   .jw .chev { width: 14px; height: 14px; margin-bottom: -5px; border-left: 4px solid var(--jc); border-top: 4px solid var(--jc); transform: rotate(45deg); filter: drop-shadow(0 0 4px var(--jc)); }
   #groundglow { left: 0; right: 0; bottom: 0; height: 30vh; opacity: 0; background: linear-gradient(to top, color-mix(in srgb, var(--red) 60%, transparent), transparent); }
   #cachemark { left: 0; top: 0; display: none; text-align: center; font-size: 13px; letter-spacing: 2px; font-weight: bold; color: var(--accent); text-shadow: 0 0 6px var(--background); will-change: transform; white-space: nowrap; }
@@ -487,11 +496,13 @@ function launchParam(name) {
 
 function themed(fallback) {
   let current = {};
-  try { current = JSON.parse(launchParam('palette') ?? '{}'); } catch {}
+  try { current = JSON.parse(launchParam('palette') ?? '{}') ?? {}; } catch {}
   const palette = { ...fallback };
-  for (const key of Object.keys(fallback)) {
+  const extra = ['selection', 'darker_background', 'bright_blue', 'bright_cyan', 'bright_yellow'];
+  for (const key of [...Object.keys(fallback), ...extra]) {
     const value = current[key];
-    if (key === 'mode' ? value === 'light' || value === 'dark' : /^#[0-9a-f]{6}$/i.test(value ?? '')) palette[key] = value;
+    if (typeof value !== 'string') continue;
+    if (key === 'mode' ? value === 'light' || value === 'dark' : /^#[0-9a-f]{6}$/i.test(value)) palette[key] = value;
   }
   return palette;
 }
@@ -523,6 +534,7 @@ function random() {
 // Paint the themed loading screen before WebGL setup can block the main thread.
 const preferences = saved.get('settings', null);
 const DARK = PALETTE.mode === 'dark';
+document.body.classList.toggle('light', !DARK);
 if (DARK && preferences?.oled !== false) document.documentElement.style.setProperty('--background', '#000000');
 const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
 const loading = document.getElementById('loading');
@@ -1330,6 +1342,32 @@ const hot = (c, k) => col(c).multiplyScalar(DARK ? k : 1);       // past white i
 const tint = c => DARK ? col(c) : mix(c, '#000000', 0.12);
 const fmt = n => Math.round(n).toLocaleString();
 const BG = col(PALETTE.background);
+
+// A light desktop's paper white is too bright across a whole arena. Keep each
+// material in its own luminance range, even with a monochrome desktop palette.
+function daylight(p) {
+  function tone(c, light) {
+    const rgb = col(c);
+    const y = .2126 * rgb.r + .7152 * rgb.g + .0722 * rgb.b;
+    if (y > light) rgb.multiplyScalar(light / y);
+    else rgb.lerp(new THREE.Color(1,1,1), (light - y) / (1 - y));
+    return rgb.getStyle();
+  }
+  const blue = p.bright_blue ?? p.blue, cyan = p.bright_cyan ?? p.cyan;
+  const alloy = mix(p.selection ?? p.muted, p.accent, .48);
+  const steel = mix(p.foreground, blue, .36);
+  return {
+    zenith: tone(blue, .18), sky: tone(mix(blue, cyan, .23), .32),
+    dawn: tone(mix(p.magenta, blue, .18), .41), horizon: tone(mix(p.orange, p.yellow, .35), .59),
+    sun: tone(p.bright_yellow ?? p.yellow, .73),
+    tower: tone(steel, .19), haze: tone(mix(alloy, p.magenta, .32), .35),
+    deck: tone(mix(p.darker_background ?? p.background, blue, .23), .49),
+    seam: tone(alloy, .26), grid: tone(steel, .31),
+    wall: tone(alloy, .39), plate: tone(mix(alloy, cyan, .23), .52),
+    trim: tone(steel, .14), ink: tone(steel, .06), lamp: tone(cyan, .65)
+  };
+}
+const day = DARK ? null : daylight(PALETTE);
 // Distance without Math.hypot, which the engine does not inline: each call of it allocated a number.
 const hyp = (a, b, c = 0) => Math.sqrt(a * a + b * b + c * c);
 
@@ -1545,7 +1583,7 @@ const blurKernel = new THREE.Vector3();
 let blurPass, screenCopy;
 let gunScene, rig, gun, coils, muzzleFlash, muzzleLight, composer, gunMag, ammoStrip, ammoMat;
 const AMMO_COLORS = {};
-let coverMesh, coverEdges, halo, halo2, motes, stars;
+let coverMesh, coverEdges, motes, stars;
 const pools = {}, markers = [], bullets = [], tracers = [], pickups = [], popups = [], weaponDrops = [], gunMods = {}, ammoDrops = [];
 const cache = { active: false, x: 0, z: 0, t: 0 };
 const lwalls = [];
@@ -1588,13 +1626,19 @@ function surface(w, h, paint, repeat = 1) {
 function district() {
   const p = PALETTE;
   const blend = (a, b, factor) => mix(a, b, factor).getStyle();
+  function vertical(c, h, top, bottom) {
+    const g = c.createLinearGradient(0,0,0,h);
+    g.addColorStop(0, top);
+    g.addColorStop(1, bottom);
+    return g;
+  }
   function paintSky(c, w, h) {
     const base = displayBackground();
     const g = c.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, base);
-    g.addColorStop(.32, blend(base, p.accent, DARK ? .06 : .14));
-    g.addColorStop(.44, blend(base, p.magenta, DARK ? .24 : .32));
-    g.addColorStop(.5, blend(base, p.orange, .54));
+    g.addColorStop(0, DARK ? base : day.zenith);
+    g.addColorStop(.32, DARK ? blend(base, p.accent, .06) : day.sky);
+    g.addColorStop(.44, DARK ? blend(base, p.magenta, .24) : day.dawn);
+    g.addColorStop(.5, DARK ? blend(base, p.orange, .54) : day.horizon);
     g.addColorStop(1, base);
     c.fillStyle = g;
     c.fillRect(0, 0, w, h);
@@ -1603,7 +1647,7 @@ function district() {
   scene.add(new THREE.Mesh(new THREE.SphereGeometry(300, 48, 32),
     new THREE.MeshBasicMaterial({map:sky, side:THREE.BackSide, fog:false, depthWrite:false})));
 
-  // A slatted sunset behind the buildings. Thin broken orbits mark its silhouette.
+  // A slatted sunset behind the buildings.
   const solar = surface(1024, 1024, c => {
     c.translate(512,512);
     const glow = c.createRadialGradient(0,0,200,0,0,510);
@@ -1612,20 +1656,12 @@ function district() {
     c.globalAlpha = .5;
     c.fillStyle = glow;
     c.fillRect(-512,-512,1024,1024);
-    c.globalAlpha = .85;
-    c.strokeStyle = p.yellow;
-    c.lineWidth = 2;
-    for (let i=0;i<12;i++) {
-      c.beginPath();
-      c.arc(0,0, i%2 ? 296 : 310, i*Math.PI/6, (i+.94)*Math.PI/6);
-      c.stroke();
-    }
     c.globalAlpha = 1;
     c.beginPath();
     c.arc(0,0,272,0,Math.PI*2);
     c.clip();
     const g = c.createLinearGradient(0,-272,0,272);
-    g.addColorStop(0, DARK ? blend(p.yellow,'#ffffff',.46) : p.yellow);
+    g.addColorStop(0, DARK ? blend(p.yellow,'#ffffff',.46) : day.sun);
     g.addColorStop(.44,p.orange);
     g.addColorStop(.75,p.red);
     g.addColorStop(1,p.magenta);
@@ -1639,13 +1675,14 @@ function district() {
   scene.add(sunDisc);
 
   const lights = surface(256,1024,(c,w,h) => {
-    c.fillStyle = blend(p.background,p.muted,DARK ? .18 : .95);
+    c.fillStyle = DARK ? blend(p.background,p.muted,.18) : vertical(c,h,day.tower,day.haze);
     c.fillRect(0,0,w,h);
+    const warm = DARK ? p.orange : day.sun, cool = DARK ? p.cyan : day.lamp;
     for (let y=22;y<h;y+=16) {
       for (let x=12;x<w-10;x+=15) {
         if (visualRandom()>.37) continue;
         c.globalAlpha = .22+visualRandom()*.65;
-        c.fillStyle = y%112===22 ? p.orange : p.cyan;
+        c.fillStyle = y%112===22 ? warm : cool;
         c.fillRect(x,y,10,5);
       }
     }
@@ -1658,16 +1695,16 @@ function district() {
   });
 
   function paintDeck(c, w, h) {
-    const base = displayBackground();
-    c.fillStyle = base;
+    const base = DARK ? displayBackground() : day.deck;
+    c.fillStyle = DARK ? base : day.seam;
     c.fillRect(0,0,w,h);
     for (let x=0;x<w;x+=256) for (let y=0;y<h;y+=256) {
       const g = c.createLinearGradient(x,y,x+240,y+240);
-      g.addColorStop(0,blend(base,p.accent,DARK ? .06 : .16));
+      g.addColorStop(0,blend(base,p.accent,DARK ? .06 : .28));
       g.addColorStop(DARK && cfg.oled ? .72 : 1, base);
       c.fillStyle = g;
       c.fillRect(x+4,y+4,248,248);
-      c.fillStyle = p.muted;
+      c.fillStyle = DARK ? p.muted : day.seam;
       for (let i=0;i<6;i++) c.fillRect(x+18+i*9,y+18,5,14);
       c.fillStyle = p.accent;
       c.fillRect(x+204,y+238,34,3);
@@ -1676,7 +1713,7 @@ function district() {
     c.fillRect(232,254,48,4);
     c.fillRect(254,232,4,48);
   }
-  const deck = surface(512, 512, paintDeck, 5.5);
+  const deck = surface(512, 512, paintDeck, DARK ? 5.5 : 7);
   let paintedBlack = DARK && cfg.oled;
   repaintDistrict = black => {
     if (paintedBlack === black) return;
@@ -1687,50 +1724,73 @@ function district() {
       texture.needsUpdate = true;
     }
   };
-  const tiles = new THREE.Mesh(new THREE.PlaneGeometry(HALF*2,HALF*2),new THREE.MeshBasicMaterial({map:deck}));
+  // Tint the deck toward the sunset and shade its perimeter. The tiles share
+  // one texture and one draw, with the lighting baked into the mesh at startup.
+  const spans = DARK ? 1 : 14;
+  const floor = new THREE.PlaneGeometry(HALF*2,HALF*2,spans,spans);
+  if (!DARK) {
+    const points = floor.attributes.position, colors = [];
+    const light = col(day.horizon), shade = col(day.tower);
+    for (let i=0; i<points.count; i++) {
+      const x = points.getX(i) / HALF, z = -points.getY(i) / HALF;
+      const edge = Math.max(Math.abs(x), Math.abs(z));
+      const glint = Math.exp(-10 * (.9*x + .43*z)**2) * (.52 - .4*z);
+      const tint = mix(shade, light, glint).addScalar(.68 - .38*edge**4);
+      colors.push(tint.r, tint.g, tint.b);
+    }
+    floor.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  }
+  const tiles = new THREE.Mesh(floor,new THREE.MeshBasicMaterial({map:deck, vertexColors: !DARK}));
   tiles.rotation.x = -Math.PI/2;
   tiles.position.y = .002;
   scene.add(tiles);
 
   const plating = surface(512,512,(c,w,h) => {
-    c.fillStyle = blend(p.background,p.muted,DARK ? .52 : .42);
+    c.fillStyle = DARK ? blend(p.background,p.muted,.52) : vertical(c,h,day.plate,day.seam);
     c.fillRect(0,0,w,h);
-    c.strokeStyle = p.background;
+    c.strokeStyle = DARK ? p.background : day.trim;
     c.lineWidth = 12;
     c.strokeRect(8,8,496,496);
     c.beginPath();
     c.moveTo(10,386); c.lineTo(90,306); c.lineTo(422,306); c.lineTo(502,386);
+    if (!DARK) {
+      c.lineTo(502,502); c.lineTo(10,502);
+      c.fillStyle = day.trim;
+      c.fill();
+    }
     c.stroke();
-    c.fillStyle = p.background;
+    c.fillStyle = DARK ? p.background : day.ink;
     c.fillRect(130,112,252,52);
-    c.fillStyle = p.accent;
+    if (!DARK) { c.shadowColor = p.cyan; c.shadowBlur = 16; }
+    c.fillStyle = DARK ? p.accent : day.lamp;
     c.fillRect(148,132,216,12);
+    c.shadowBlur = 0;
     for(let i=0;i<10;i++) c.fillRect(140+i*24,424,12,34);
     c.fillStyle = p.cyan;
     for(const x of [32,460]) for(const y of [32,460]) c.fillRect(x,y,20,20);
   });
   // One repeating service bay per span of the arena perimeter.
   const bay = surface(1024, 512, (c,w,h) => {
-    c.fillStyle = blend(p.background, p.muted, DARK ? .25 : .4);
+    c.fillStyle = DARK ? blend(p.background, p.muted, .25) : vertical(c,h,day.wall,day.seam);
     c.fillRect(0,0,w,h);
-    c.fillStyle = blend(p.background, p.accent, DARK ? .08 : .24);
+    c.fillStyle = DARK ? blend(p.background, p.accent, .08) : day.trim;
     c.fillRect(0,20,w,68);
     c.fillRect(0,400,w,100);
-    c.strokeStyle = p.background;
+    c.strokeStyle = DARK ? p.background : day.ink;
     c.lineWidth = 14;
     c.beginPath();
     c.moveTo(0,330); c.lineTo(160,330); c.lineTo(250,420);
     c.lineTo(774,420); c.lineTo(864,330); c.lineTo(w,330);
     c.stroke();
-    c.fillStyle = p.background;
+    c.fillStyle = DARK ? p.background : day.ink;
     c.fillRect(466,0,92,h);
     for (const x of [80,650]) {
       c.fillRect(x,34,294,40);
       for (let i=0;i<14;i++) c.fillRect(x+i*22,450,12,24);
     }
-    c.fillStyle = p.cyan;
-    c.shadowBlur = DARK ? 24 : 0;
-    c.shadowColor = p.cyan;
+    c.fillStyle = DARK ? p.cyan : day.lamp;
+    c.shadowBlur = DARK ? 24 : 12;
+    c.shadowColor = c.fillStyle;
     c.fillRect(100,48,254,10);
     c.fillRect(670,48,254,10);
     c.fillStyle = p.accent;
@@ -1832,21 +1892,23 @@ function build() {
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), floorMaterial);
   floor.rotation.x = -Math.PI / 2;
   scene.add(floor);
-  const shadows = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 2 + 2, HALF * 2 + 2), new THREE.ShadowMaterial({ opacity: DARK ? 0.45 : 0.18 }));
+  const shadows = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 2 + 2, HALF * 2 + 2),
+    new THREE.ShadowMaterial({ color: DARK ? 0 : day.ink, opacity: DARK ? .45 : .36 }));
   shadows.rotation.x = -Math.PI / 2;
   shadows.position.y = 0.004;
   shadows.receiveShadow = true;
   scene.add(shadows);
-  const gridColor = DARK ? mix(PALETTE.accent, PALETTE.background, 0.45) : mix(PALETTE.accent, PALETTE.background, 0.55);
+  const gridColor = DARK ? mix(PALETTE.accent, PALETTE.background, 0.45) : col(day.grid);
   const grid = new THREE.GridHelper(HALF * 2, HALF, gridColor, gridColor);
   grid.position.y = 0.01;
   scene.add(grid);
-  const farGrid = new THREE.GridHelper(400, 100, mix(PALETTE.muted, PALETTE.background, 0.55), mix(PALETTE.muted, PALETTE.background, 0.55));
+  const farColor = DARK ? mix(PALETTE.muted, PALETTE.background, .55) : col(day.seam);
+  const farGrid = new THREE.GridHelper(400, 100, farColor, farColor);
   farGrid.position.y = 0.005;
   scene.add(farGrid);
 
   // Walls, with glowing trim and light strips on their inner faces.
-  const wallMat = new THREE.MeshStandardMaterial({ color: DARK ? mix(PALETTE.background, PALETTE.muted, 0.45) : mix(PALETTE.background, PALETTE.muted, 0.3), roughness: 0.85 });
+  const wallMat = new THREE.MeshStandardMaterial({ color: DARK ? mix(PALETTE.background, PALETTE.muted, 0.45) : day.wall, roughness: 0.85 });
   const trimMat = new THREE.MeshBasicMaterial({ color: DARK ? hot(PALETTE.accent, 2.4) : col(PALETTE.accent) });
   // The scenery never moves, so each material's pieces are baked into one mesh: one draw call
   // (and one shadow draw) per material instead of one per piece.
@@ -1887,28 +1949,56 @@ function build() {
   scene.add(coverMesh,coverEdges);
   buildStations();
 
-  // The skyline: monoliths beyond the walls, a halo overhead, stars in a dark theme.
-  const towerMat = new THREE.MeshBasicMaterial({map: lights, fog: false});
-  const towerEdge = new THREE.LineBasicMaterial({ fog: false, color: DARK ? mix(PALETTE.accent, PALETTE.background, .78) : mix(PALETTE.accent, PALETTE.background, .55) });
+  // Keep the sun visible between the rooflines. Use the tower index for the
+  // rooftop designs so scenery changes don't consume gameplay randomness.
+  const towerMat = new THREE.MeshBasicMaterial({map: lights, fog: false, vertexColors: !DARK});
+  const towerEdge = new THREE.LineBasicMaterial({ fog: false, color: DARK ? mix(PALETTE.accent, PALETTE.background, .78) : day.trim });
   const towerGeos = [], towerEdgeGeos = [], place = new THREE.Matrix4(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+  const sunlight = DARK ? null : col(day.horizon);
+  const roofs = [];
   for (let i = 0; i < 26; i++) {
     const a = i / 26 * Math.PI * 2 + random() * 0.15, r = 46 + random() * 38, h = 14 + random() * 40, w = 3 + random() * 6;
-    // Step down the roofs on the sunset side of the skyline.
-    const height = Math.abs(a - 2.7) < .36 ? h * .42 : h;
-    place.compose(new THREE.Vector3(Math.sin(a) * r, height / 2, Math.cos(a) * r), turn.setFromAxisAngle(up, random() * Math.PI), new THREE.Vector3(w, height, w));
-    towerGeos.push(G.box.clone().applyMatrix4(place));
+    const sunset = Math.abs(a - 2.7) < .36;
+    const height = sunset ? h * .42 : h, x = Math.sin(a) * r, z = Math.cos(a) * r;
+    if (!sunset) roofs.push({x, z, height, w, i});
+    place.compose(new THREE.Vector3(x, height / 2, z), turn.setFromAxisAngle(up, random() * Math.PI), new THREE.Vector3(w, height, w));
+    const tower = G.box.clone().applyMatrix4(place);
+    if (!DARK) {
+      // Bake sun-facing facets into the static skyline without extra lights or draws.
+      const normals = tower.attributes.normal, colors = [];
+      for (let j=0; j<normals.count; j++) {
+        const sunward = Math.max(0, .43 * normals.getX(j) - .9 * normals.getZ(j));
+        const shade = .56 + .35 * (r - 46) / 38;
+        colors.push(shade + sunlight.r * sunward, shade + sunlight.g * sunward, shade + sunlight.b * sunward);
+      }
+      tower.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    }
+    towerGeos.push(tower);
     towerEdgeGeos.push(G.boxEdges.clone().applyMatrix4(place));
   }
   scene.add(new THREE.Mesh(mergeGeometries(towerGeos), towerMat), new THREE.LineSegments(mergeGeometries(towerEdgeGeos), towerEdge));
-  const haloMat = new THREE.MeshBasicMaterial({ color: DARK ? hot(PALETTE.accent, 1.6) : mix(PALETTE.accent, PALETTE.background, 0.2), fog: false });
-  halo = new THREE.Mesh(new THREE.TorusGeometry(70, 0.5, 8, 200), haloMat);
-  halo.position.set(0, 60, -30);
-  halo.rotation.x = Math.PI / 2 - 0.35;
-  scene.add(halo);
-  halo2 = new THREE.Mesh(new THREE.TorusGeometry(52, 0.25, 6, 160), haloMat);
-  halo2.position.set(0, 64, -30);
-  halo2.rotation.x = Math.PI / 2 - 0.2;
-  scene.add(halo2);
+  // The entire array of stepped roofs, transmitters and beacons is one draw.
+  const aerials = inlays(panel => {
+    const steel = DARK ? mix(PALETTE.background, PALETTE.muted, .42) : col(day.trim);
+    const mast = DARK ? col(PALETTE.muted) : col(day.ink);
+    const signals = [PALETTE.cyan, PALETTE.magenta, PALETTE.accent].map(c => hot(c, 2.4));
+    for (const {x, z, height, w, i} of roofs) {
+      const light = signals[i%3], cap = w * .64;
+      panel(steel, x, height + .65, z, cap, 1.4, cap);
+      panel(light, x, height + 1.45, z, cap, .22, cap);
+      panel(steel, x, height + 2, z, cap*.8, 1, cap*.8);
+      if (i%4 === 0) continue;
+      const rise = 3 + i%6, tip = height + 2.5 + rise;
+      panel(mast, x, tip - rise*.5, z, .23, rise, .23);
+      panel(light, x, tip, z, .45, .65, .45);
+      if (i%4 === 2 || i%4 === 1) {
+        panel(mast, x + cap*.28, height + 3.75, z, .2, 2.5, .2);
+        panel(light, x + cap*.28, height + 5, z, .32, .4, .32);
+      }
+    }
+  });
+  aerials.material.fog = false;
+  scene.add(aerials);
   if (DARK) {
     const sp = new Float32Array(900 * 3);
     for (let i = 0; i < 900; i++) {
@@ -2220,8 +2310,8 @@ function build() {
   gunMods.storm.add(stormSpin);
   // Faceted enamel, a luminous medallion and slashed racing stripes.
   const enamel = mix(PALETTE.accent, PALETTE.foreground, .54);
-  const graphite = mix('#060918', PALETTE.accent, .04);
-  const ice = hot(PALETTE.cyan, 1.6);
+  const graphite = DARK ? mix('#060918', PALETTE.accent, .04) : mix(day.ink, PALETTE.foreground, .32);
+  const ice = DARK ? hot(PALETTE.cyan, 1.6) : col(day.lamp);
   gun.add(inlays((panel, halo) => {
     for (const s of [-1,1]) {
       panel(enamel,s*.061,.049,.018,.046,.095,.43,-s*.45);
@@ -2531,10 +2621,10 @@ function inlays(paint) {
 }
 
 function enemyShell(type, def) {
-  const ink = mix('#080c19', def.color, .045);
+  const ink = DARK ? mix('#080c19', def.color, .045) : mix(PALETTE.foreground, def.color, .15).multiplyScalar(.24);
   const alloy = mix(ink, def.color, .32);
-  const neon = DARK ? hot(def.color, 2.2) : col(def.color);
-  const white = mix(def.color, '#ffffff', .78);
+  const neon = DARK ? hot(def.color, 2.2) : mix(def.color, PALETTE.background, .18);
+  const white = mix(def.color, DARK ? '#ffffff' : PALETTE.background, .78);
   return inlays((panel, halo) => {
     const pair = (c,x,y,z,w,h,d,a = 0) => {
       for (const sign of [-1,1]) panel(c,sign*x,y,z,w,h,d,sign*a);
@@ -2620,10 +2710,11 @@ function enemyShell(type, def) {
 
 function makeEnemy(type, def, edgeMat, ringMat, shell) {
   const g = new THREE.Group();
-  const body = new THREE.MeshStandardMaterial({ color: tint(def.color), emissive: col(def.color), emissiveIntensity: def.glow * (DARK ? 1 : 0.35), roughness: 0.35, metalness: 0.25, flatShading: true });
+  const base = def.glow * (DARK ? 1 : .6);
+  const body = new THREE.MeshStandardMaterial({ color: tint(def.color), emissive: col(def.color), emissiveIntensity: base, roughness: 0.35, metalness: 0.25, flatShading: true });
   // Every enemy carries every field from birth, in one order and one type each, so all of them share
   // one hidden class: property reads stay fast, and number fields are updated in place, not reallocated.
-  const e = { type, def, group: g, body, active: false, audioGeneration: 0, windup: null, parts: {}, extra: [], base: def.glow * (DARK ? 1 : 0.35),
+  const e = { type, def, group: g, body, active: false, audioGeneration: 0, windup: null, parts: {}, extra: [], base,
     eyeMat: null, laser: null, laserMat: null, shieldMat: null, beam: null, beamFloor: null, beamMat: null, floorMat: null,
     segs: null, tail: null, cages: null, spin: 0, trail: null, trailN: 0, trailHead: 0,
     x: 0.5, z: 0.5, y: 0.5, vx: 0.5, vz: 0.5, hp: 0.5, maxHp: 0.5, t: 0.5, phase: 0.5, flash: 0.5, cool: 0.5, stun: 0.5, pop: 0.5, side: 1, sideT: 0.5,
@@ -5166,8 +5257,6 @@ function draw(dt, alpha = 1) {
   time += live;
   document.body.classList.toggle('attract', !played && (state === 'title' || state === 'help'));
 
-  halo.rotation.z += dt * 0.015;
-  halo2.rotation.z -= dt * 0.025;
   motes.rotation.y += dt * 0.01;
   motes.position.y = Math.sin(time * 0.3) * 0.3;
 
@@ -5480,6 +5569,7 @@ function draw(dt, alpha = 1) {
 
   // The jump warning: bars close in on JUMP as a ring or a beam nears; red is the moment to jump.
   const warnOn = state === 'playing' && phase !== 'upgrade' && hazardT < 0.9;
+  if (!DARK) cls(ui.reload, 'above', warnOn);
   const warnLvl = !warnOn ? 0 : hazardT < 0.22 ? 2 : 1;
   if (warnLvl > _warnLvl) (warnLvl === 2 ? SFX.jumpNow : SFX.jumpWarn)();
   _warnLvl = warnLvl;

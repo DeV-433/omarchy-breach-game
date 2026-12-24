@@ -22,6 +22,27 @@ function harness() {
   check(!$('loading') && $('title').classList.contains('show') && state === 'title', 'ready on title');
   check(!renderer.getRenderTarget() && !blurPass.enabled, 'restore render state after warmup');
   const warmPrograms = new Set(renderer.info.programs.map(p => p.cacheKey));
+  if (!DARK) {
+    const luminance = color => {
+      const { r, g, b } = col(color);
+      return .2126*r + .7152*g + .0722*b;
+    };
+    // A partial palette, a colorful desktop and the monochrome White theme.
+    const mono = Object.fromEntries(Object.keys(PALETTE).map(key => [key, '#444444']));
+    for (const colors of [day, daylight({ ...PALETTE, bright_blue: '#3264eb', selection: '#d0d0d0' }),
+      daylight({ ...mono, background: '#ffffff', foreground: '#000000', muted: '#808080' })]) {
+      check(luminance(colors.sky) < luminance(colors.horizon), 'sky brightens toward horizon');
+      check(luminance(colors.trim) < luminance(colors.wall) && luminance(colors.wall) < luminance(colors.deck),
+        'separate cover, walls and deck');
+      check(luminance(colors.deck) < .56 && luminance(colors.lamp) > luminance(colors.deck), 'reserve highlights for lights');
+    }
+    const gl = renderer.getContext(), pixels = new Uint8Array(4 * gl.drawingBufferWidth);
+    gl.readPixels(0, Math.floor(gl.drawingBufferHeight * .2), gl.drawingBufferWidth, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    let sum = 0;
+    for (let i = 0; i < pixels.length; i += 4) sum += pixels[i] + pixels[i+1] + pixels[i+2];
+    const average = sum / (3 * gl.drawingBufferWidth);
+    check(average > 90 && average < 215, 'light arena floor avoids whiteout');
+  }
   function tick(seconds = 1 / 60) {
     _clock.getDelta = () => seconds;
     frame();
@@ -203,6 +224,10 @@ function harness() {
       check(warnings.size === 1 && [...warnings][0].owner.elapsed === .48, 'resume from elapsed attack time');
       stopSceneAudio();
     }
+    // A fading warning can release an earlier slot between the two plays.
+    // Start the reuse check with every previous panner idle.
+    const retiring = mixer.slots.flatMap(slot => [...slot.voices].map(v => v.src));
+    await Promise.race([ended(retiring), wait(1000).then(() => check(false, 'warning paths still busy'))]);
     cfg.spatial = HEADPHONES;
     worldSound(SFX.quakeRoll, 4, 1, -5);
     const firstPath = [...fxVoices][0].slot, oldRoom = mixer.room, impulse = mixer.impulse;
