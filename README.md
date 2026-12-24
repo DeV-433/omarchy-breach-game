@@ -1,10 +1,16 @@
-# Breach v1.2.2
+# Breach v1.2.3
 
 A neon arena first-person shooter for [Omarchy](https://omarchy.org)'s Game Vibes. Fight sector after sector of a hostile grid, pick an upgrade after each one, and topple a boss every fifth sector: a Warden and the Thumper by turns. It runs endlessly: your score and the furthest sector you reach are saved, along with your best runs, and a run in progress is saved at the start of every sector so you can pick it up later.
 
 It's one HTML file built on three.js. It takes on your desktop's Omarchy theme, with glowing bloom in dark themes.
 
-## What's new in 1.2.2
+## What's new in 1.2.3
+
+- The HUD extends from the screen edges and takes up less space in short and narrow windows. Boss health replaces the wave display during boss fights.
+- Pause shows your sector, wave and exact Nova charge above one row of shortcuts. Combat prompts disappear until you resume. Personal records are on the title screen.
+- Dark themes have a deeper twilight gradient, shaded tower faces, stronger panel lighting and a floor grid aligned with the tiles.
+
+## 1.2.2
 
 - Light themes use more of the Omarchy palette for the sunset, skyline, arena and weapon details. Shaded floor panels and stronger shadows reduce glare, and jump, reload and boss cues have higher contrast.
 - Both modes now feature stepped rooftops and illuminated antennas in place of the overhead rings and the arcs around the sun.
@@ -73,7 +79,7 @@ Breach then appears in Game Vibes in the app launcher (Super + Space).
 - **Settings.** Press `?` and click a tab or use Tab and Shift+Tab to switch between Gameplay, Display, Audio and Controls. Use ↑ ↓ to select a setting and ← → to change it. Changes save automatically.
 - **FOV scaling.** Auto (default) uses your Field of view setting as the vertical angle at 16:9. Wider windows reveal more on the sides. Taller windows expand the vertical view to preserve horizontal coverage. Above 120° of vertical view, the correction tapers toward 135° to limit edge distortion, so very narrow windows may still show less on the sides. Aiming and dashing keep their zoom ratios. Choose Fixed vertical under Display to use the original camera behavior.
 - **Motion blur.** Under Display, choose Off, Low (default), Medium or High. Mouse and keyboard turns blur the arena in the direction of motion. The weapon and HUD stay sharp, and aiming down sights reduces the effect. Reduced motion disables it. With bloom on, the game applies blur in the existing output shader. With bloom off, turns require an extra framebuffer copy and draw. Choose Off to avoid that cost.
-- **OLED mode.** Open Display in `?` to switch it on or off. It starts on for dark themes and off for light themes. Dark themes get a black backdrop, deeper floor shadows and softer bloom. In either theme, OLED mode reduces full-screen flashes, lowers HUD brightness and moves the HUD by up to three pixels while keeping your aim fixed. Reduced motion disables the shift. Menus dim after a minute of inactivity and wake on input.
+- **OLED mode.** Open Display in `?` to switch it on or off. It starts on for dark themes and off for light themes. Dark themes get a black backdrop, deeper floor shadows and softer bloom. In either theme, OLED mode reduces full-screen flashes, lowers HUD brightness and moves the readouts by up to three pixels while keeping the borders and your aim fixed. Reduced motion disables the shift. Menus dim after a minute of inactivity and wake on input.
 - **3D resolution.** Native is the default and stays at 100% render scale (up to 2× device pixel ratio). Existing saved choices are preserved. Dynamic adjusts between 65% and 100% based on sustained frame times. Choose 75% for a fixed lower GPU load. Menus and the HUD stay at full resolution.
 - **Difficulty.** Easy, Normal or Hard, set in the settings and locked in when a run starts. Each step changes how hard enemies hit, how tough, fast, numerous and trigger-happy they are, how often repairs and ammo drop, how many spare magazines you start with, how wide the reload windows are, and how much every point is worth: Easy scores ×0.6, Hard ×1.6. Past runs show which mode they were played on.
 

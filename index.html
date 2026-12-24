@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Breach</title>
-<meta name="version" content="1.2.2">
+<meta name="version" content="1.2.3">
 <link id="web-manifest" href="./manifest.json">
 <meta name="description" content="Neon arena shooter: clear sectors, topple bosses">
 <style>
@@ -125,7 +125,9 @@
   .runs th { text-align: right; font-weight: normal; padding: 2px 11px; color: color-mix(in srgb, var(--foreground) 55%, var(--background)); }
   .runs td { padding: 2px 11px; text-align: right; }
   .runs tr.me td { color: var(--accent); font-weight: bold; }
-  body.attract #hud, body.attract #bottom, body.attract #crosshair, body.attract #reload { display: none; }
+  body.attract :is(#hud-left, #mission, #enemies-line, #bottom, #crosshair, #reload) { display: none; }
+  body.attract #hud-right { margin-left: auto; }
+  body.attract #hud-right:has(#fps:empty) { display: none; }
   .screen { position: fixed; inset: 0; display: none; place-items: center; text-align: center; pointer-events: none; background: color-mix(in srgb, var(--background) 45%, transparent); }
   .screen.show, body.deploying #title { display: grid; }
   body.deploying #title { opacity: var(--title-alpha); }
@@ -179,57 +181,118 @@
   .screen:not(#title) h1, #banner h2 { font-family: sans-serif; font-weight: 1000; font-style: italic; letter-spacing: .03em; }
   #banner h2 { color: var(--ink); text-shadow: 0 3px var(--accent), 0 0 20px var(--background); }
   #banner-sub { display:inline-block; background:var(--glass); padding: 5px 14px; }
-  /* Keep the center clear. The edge fades back the numbers over bright scenery. */
+  /* The housings stay flush with the viewport. Only their contents move. */
   #hud, #bottom {
-    --pad: clamp(10px, 1.15vw, 20px);
-    --panel: color-mix(in srgb, var(--background) 80%, transparent);
-    position: fixed; left: var(--pad); right: var(--pad); display: flex;
-    pointer-events: none; font-size: clamp(11px, .86vw, 14px); line-height: 1.2;
-    text-shadow: 0 0 4px var(--background); font-variant-numeric: tabular-nums;
+    --inset: clamp(10px, 1.05vw, 18px);
+    --cut: clamp(10px, 1vw, 18px);
+    position: fixed; inset-inline: 0; display: flex; justify-content: space-between;
+    pointer-events: none; font-size: clamp(11px, min(.87vw, 1.55vh), 14px); line-height: 1.2;
+    font-variant-numeric: tabular-nums; text-shadow: 0 0 4px var(--background);
   }
-  #hud { top: var(--pad); align-items: flex-start; justify-content: space-between; }
-  #hud-left, #hud-right, #ammo, .bars { padding: 5px 10px; }
-  #hud-left, .bars { background: linear-gradient(90deg, var(--glass), var(--panel)); border-left: 2px solid var(--accent); }
-  #hud-right, #ammo { background: linear-gradient(90deg, var(--panel), var(--glass)); text-align: right; border-right: 2px solid var(--cyan); }
-  #score { font-size: 1.65em; font-weight: bold; }
-  #score::before { content: 'SCORE'; font-size: .58em; letter-spacing: .12em; color: var(--accent); margin-right: 8px; }
-  #combo { color: var(--accent); font-weight: bold; }
+  #hud { top: 0; align-items: flex-start; }
+  #bottom { bottom: 0; align-items: flex-end; }
+  .housing {
+    --signal: var(--accent);
+    --tint: color-mix(in srgb, var(--signal) 13%, var(--background));
+    --rim: color-mix(in srgb, var(--signal) 64%, var(--background));
+    position: relative; box-sizing: border-box; isolation: isolate;
+    background: linear-gradient(90deg, var(--signal), var(--rim));
+    clip-path: var(--shape);
+  }
+  .housing::before {
+    content: ''; position: absolute; inset: 0 0 2px; z-index: -1; clip-path: inherit;
+    background: linear-gradient(110deg, var(--background), var(--tint));
+  }
+  #hud-left, #hud-right {
+    padding: 7px calc(var(--cut) + 10px) 9px var(--inset);
+    min-height: 3em; display: grid; align-items: center; overflow-wrap: anywhere;
+  }
+  #hud-left { --shape: polygon(0 0,100% 0,calc(100% - var(--cut)) 100%,0 100%); }
+  #hud-right {
+    --shape: polygon(0 0,100% 0,100% 100%,var(--cut) 100%);
+    padding-inline: calc(var(--cut) + 10px) var(--inset);
+  }
+  #hud-right, #ammo {
+    --signal: var(--cyan); text-align: right;
+    background: linear-gradient(90deg, var(--rim), var(--signal));
+  }
+  #hud-right::before, #ammo::before { background: linear-gradient(110deg, var(--tint), var(--background)); }
+  #score { font-size: 1.4em; font-weight: bold; }
+  #score::before { content: 'SCORE'; font-size: .66em; letter-spacing: .12em; color: var(--accent); margin-right: 8px; }
+  #combo { color: var(--accent); font-size: .9em; font-weight: bold; }
   #hud .dim, #bottom .dim, #mousehint { color: var(--ink); }
   #mission {
-    position: absolute; left: 50%; transform: translateX(-50%); display: flex;
-    align-items: center; padding: 6px 18px; letter-spacing: .08em;
-    background: var(--glass); border-bottom: 2px solid var(--accent);
-    clip-path: polygon(0 0, 100% 0, calc(100% - 10px) 100%, 10px 100%);
+    --shape: polygon(0 0,100% 0,calc(100% - var(--cut)) 100%,var(--cut) 100%);
+    position: absolute; left: 50%; transform: translateX(-50%); text-align: center;
+    padding: 8px calc(var(--cut) + 10px) 10px; letter-spacing: .06em;
+    background: linear-gradient(90deg,var(--rim),var(--accent),var(--rim));
   }
-  #sector-line { font-weight: bold; }
-  #enemies-line:not(:empty) { margin-left: 10px; padding-left: 10px; border-left: 1px solid var(--edge); }
-  #boss { left: 50%; top: 60px; width: min(400px, 45vw); transform: translateX(-50%); text-align: center; display: none; font-size: 13px; letter-spacing: 3px; text-shadow: 0 1px 3px var(--background); }
-  #boss .bar { height: 6px; margin-top: 3px; }
+  #mission::before { background: linear-gradient(var(--tint),var(--background)); }
+  #sector-line, #enemies-line { font-weight: bold; }
+  #sector-line::before { content: 'SECTOR '; }
+  #wave-line:not(:empty)::before { content: ' / '; color: var(--accent); }
+  #boss { width: min(264px, 34vw); font-weight: bold; }
+  #boss .bar { height: 4px; margin-top: 4px; }
   #boss .bar b { background: var(--red); }
-  #fps { right: 14px; top: 68px; font-size: 12px; display: none; }
-  #bottom { bottom: var(--pad); gap: 10px; align-items: flex-end; }
-  #radar { width: clamp(72px, 9.4vmin, 112px); height: auto; border-radius: 50%; background: var(--panel); outline: 1px solid var(--edge); outline-offset: 1px; }
-  .bars { width: clamp(176px, 15vw, 234px); display: grid; grid-template-columns: 1.2fr 1fr; gap: 6px 12px; }
+  #fps { font-size: .9em; margin-top: 2px; }
+  #fps:empty { display: none; }
+  #bottom .housing { padding-block: 8px; }
+  #bottom .housing::before { inset: 2px 0 0; }
+  #vitals {
+    --shape: polygon(0 0,calc(100% - var(--cut)) 0,100% var(--cut),100% 100%,0 100%);
+    padding-inline: var(--inset) calc(var(--cut) + 6px);
+  }
+  #vitals .readout { display: flex; gap: var(--inset); align-items: center; }
+  #radar { width: clamp(46px, 7.5vmin, 84px); height: auto; border-radius: 50%; outline: 1px solid var(--edge); outline-offset: 1px; }
+  .bars { width: clamp(12em, 11vw, 14em); display: grid; grid-template-columns: 1fr 1fr; gap: 5px 9px; }
+  .bar-label .key { font-size: .85em; align-self: center; }
   .bars > :first-child { grid-column: 1 / -1; }
-  .bar-label { display: flex; justify-content: space-between; margin-bottom: 3px; }
+  .bar-label { display: flex; justify-content: space-between; margin-bottom: 2px; }
   .bar { position: relative; height: 4px; overflow: hidden; background: color-mix(in srgb, var(--foreground) 24%, transparent); }
   .bar > b { position: absolute; inset: 0 auto 0 0; width: 100%; transition: width .12s; }
-  #hp-bar { height: 7px; }
+  #hp-bar { height: 5px; }
   #hp-bar::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(90deg,transparent 0 calc(10% - 2px),var(--background) calc(10% - 2px) 10%); }
   #hp-bar b { background: var(--green); }
   #hp-bar.low b { background: var(--red); }
   #nova-bar b { background: var(--accent); }
   #nova-bar.ready b { background: var(--yellow); }
   #dash-bar b { background: var(--cyan); }
-  #ammo { margin-left: auto; }
-  #ammo-count { font-size: 2.35em; line-height: 1; }
-  #ammo-count span { font-size: .52em; }
-  #ammo-state:not(:empty) { margin-top: 3px; letter-spacing: .08em; }
-  #weapon-name { font-weight: bold; margin-bottom: 3px; letter-spacing: .04em; }
-  @media (max-width: 760px) {
-    #mission { flex-direction: column; gap: 2px; }
-    #enemies-line:not(:empty) { margin: 0; padding: 0; border: none; }
-    #hud-left, #hud-right, .bars, #ammo { padding-inline: 6px; }
+  #ammo {
+    --shape: polygon(var(--cut) 0,100% 0,100% 100%,0 100%,0 var(--cut));
+    padding-inline: calc(var(--cut) + 6px) var(--inset); min-width: 10em;
+  }
+  #ammo-count { font-size: 2em; line-height: 1; }
+  #ammo-count span { font-size: .55em; }
+  #weapon-name, #ammo-state { font-weight: bold; margin-bottom: 2px; letter-spacing: .04em; }
+  #ammo-state:empty { display: none; }
+  #ammo-state:not(:empty) + #weapon-name { display: none; }
+  @media (max-width: 720px), (max-height: 540px) {
+    #hud, #bottom { --inset: 9px; --cut: 9px; font-size: 10px; }
+    #hud-left, #hud-right { padding-block: 6px 7px; min-height: 0; max-width: 27%; }
+    #mission { max-width: 46%; padding: 6px 13px 8px; letter-spacing: 0; }
+    #boss { width: auto; }
+    #score { font-size: 1.2em; }
+    #bottom .housing { padding-block: 7px; }
+    #ammo-count { font-size: 1.8em; }
+    #radar { width: clamp(40px, 9vmin, 52px); }
+    .bars { width: 104px; gap: 4px 8px; }
+    .bar-label .key { display: none; }
+    .bar-label { margin-bottom: 1px; }
+    .bar { height: 3px; }
+    #hp-bar { height: 4px; }
+  }
+  @media (max-width: 620px) {
+    #score::before { content: 'PTS'; display: inline-block; font-size: 9px; margin-right: 5px; }
+    #hud-left { padding-right: 13px; }
+    #hud-right { padding-left: 13px; }
+    #sector-line::before { content: 'S'; }
+    #ammo { min-width: 8.5em; }
+    #score { font-size: clamp(10px, 2.75vw, 12px); }
+  }
+  @media (max-height: 420px) {
+    #radar { width: 38px; }
+    #bottom .housing { padding-block: 6px; }
+    .bars { gap: 3px 8px; }
   }
   @media (max-aspect-ratio: 6/5) {
     #title > div { width: 80vw; }
@@ -242,23 +305,18 @@
   #title:has(#runs-title:not([hidden])) > div, #over > div { zoom: var(--runs-scale, 1); }
   @media (max-width: 700px) {
     .runs :is(th,td) { padding-inline: 4px; }
-    #over > div, #paused > div { padding: 18px 12px; }
-    #paused h1 { font-size: min(48px, 14vw); }
-  }
-  @media (max-width: 500px) {
-    #mission { top: 46px; flex-direction: row; white-space: nowrap; gap: 12px; padding: 4px 12px; }
-    #boss { top: 88px; width: 65vw; }
-    #fps { top: 121px; right: 10px; font-size: 10px; }
-  }
-  @media (max-width: 430px) {
-    #bottom { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
-    #radar { width: 60px; }
-    .bars { grid-column: 1 / -1; grid-row: 2; width: auto; grid-template-columns: 1.3fr 1fr 1fr; gap: 8px; }
-    .bars > :first-child { grid-column: auto; }
+    #over > div { padding: 18px 12px; }
   }
   @media (max-height: 420px) {
     #banner { top: 26%; }
   }
+  body:has(#paused.show, #help.show) .layer:not(#bottom) { visibility: hidden; }
+  #paused > div { padding: clamp(16px, 3vmin, 28px) clamp(14px, 5vw, 40px); font-size: clamp(11px, 2vmin, 14px); }
+  #paused h1 { font-size: clamp(30px, 6vmin, 44px); margin-bottom: 4px; }
+  #pause-stats { color: color-mix(in srgb, var(--foreground) 78%, var(--background)); }
+  #pause-controls { display: flex; justify-content: center; gap: clamp(10px, 4vw, 24px); margin-top: 1.4em; }
+  #pause-controls span { white-space: nowrap; }
+  #pause-controls kbd { font: inherit; font-weight: bold; color: var(--accent); border: 1px solid var(--edge); padding: .1em .32em; }
   #runs-title { margin-top: 18px; border-collapse: separate; border-spacing: 0; padding: 8px 10px; }
   .screen p { margin: 8px 0; font-size: 18px; }
   .key { color: var(--accent); }
@@ -289,12 +347,17 @@
   .jw i { height: 4px; border-radius: 2px; background: var(--jc); box-shadow: 0 0 10px var(--jc), 0 0 0 1px color-mix(in srgb, var(--background) 50%, transparent); }
   .jw span { display: flex; flex-direction: column; align-items: center; font-size: 18px; font-weight: bold; letter-spacing: 5px; color: var(--jc); text-shadow: 0 0 8px var(--background), 0 0 14px var(--jc); transition: transform .08s; }
   #jumpwarn.now .jw span { transform: scale(1.3); }
+  @media (max-height: 540px), (max-width: 540px) {
+    #jumpwarn .jw { transform: scale(.8); }
+    #jumpwarn .jw i { max-width: 23vw; }
+    #reload { font-size: 11px; letter-spacing: .12em; }
+  }
   /* Keep time-critical cues legible against both the sky and the shaded deck. */
-  body.light #boss-name, body.light #reload-text:not(:empty), body.light .jw span {
+  body.light #reload-text:not(:empty), body.light .jw span {
     background: var(--glass); padding: 3px 8px; text-shadow: none;
   }
   body.light #reload-text { width: fit-content; margin: auto; }
-  body.light #reload.above { top: auto; bottom: calc(50% + 40px); }
+  #reload.above { top: auto; bottom: calc(50% + 40px); }
   body.light #reload-text.warn, body.light .jw span { color: color-mix(in srgb, var(--foreground) 65%, var(--yellow)); }
   body.light #jumpwarn.now .jw span { color: color-mix(in srgb, var(--red) 70%, var(--foreground)); }
   body.light #banner h2 { -webkit-text-stroke: 1px var(--background); }
@@ -303,7 +366,7 @@
   #cachemark { left: 0; top: 0; display: none; text-align: center; font-size: 13px; letter-spacing: 2px; font-weight: bold; color: var(--accent); text-shadow: 0 0 6px var(--background); will-change: transform; white-space: nowrap; }
   #cachemark b { display: block; width: 14px; height: 14px; margin: 0 auto 6px; border: 2px solid var(--accent); transform: rotate(45deg); box-shadow: 0 0 10px var(--accent); }
   /* The HUD drifts with the player's movement; hit, it glitches into split colour for a moment. */
-  #hud-left, #hud-right, #bottom { will-change: transform; }
+  .readout { will-change: transform; }
   body.glitch #hud-left, body.glitch #hud-right, body.glitch #bottom { text-shadow: 2px 0 color-mix(in srgb, var(--red) 85%, transparent), -2px 0 color-mix(in srgb, var(--cyan) 85%, transparent), 0 0 8px var(--background); }
   body.glitch #bottom .bar { box-shadow: 2px 0 0 color-mix(in srgb, var(--red) 70%, transparent), -2px 0 0 color-mix(in srgb, var(--cyan) 70%, transparent); }
   /* Speed streaks while dashing: thin rays out from the middle, clear at the centre. */
@@ -316,9 +379,9 @@
     *, *::before, *::after { animation: none !important; transition: none !important; }
   }
   /* Leave the reticle, hit indicators and urgent warnings at their aim point. */
-  body.oled :is(#hud, #bottom, #fps) { opacity: .84; }
+  body.oled :is(#hud, #bottom) { opacity: .84; }
   @media (prefers-reduced-motion: no-preference) {
-    body.oled :is(#hud, #bottom, #fps) { animation: hudShift 240s steps(3) infinite; }
+    body.oled :is(.readout, #mission > div) { animation: hudShift 240s steps(3) infinite; }
   }
   @keyframes hudShift {
     0%, 100% { translate: 0 -3px; }
@@ -348,36 +411,43 @@
 <div id="dmgdir" class="layer"><i></i></div>
 <div id="reload" class="layer"><div id="reload-text"></div><div class="rbar" id="reload-bar"><i id="reload-zone"></i><b id="reload-fill"></b><s id="reload-cursor"></s></div></div>
 <div id="banner" class="layer"><h2 id="banner-title"></h2><p id="banner-sub"></p></div>
-<div id="boss" class="layer"><span id="boss-name">WARDEN</span><div class="bar"><b id="boss-fill"></b></div></div>
-<div id="fps" class="layer dim"></div>
 <div id="cachemark" class="layer"><b></b><span></span></div>
 <div id="groundglow" class="layer"></div>
 <div id="jumpwarn" class="layer"><div class="jw"><i id="jw-l"></i><span><b class="chev"></b><b class="chev"></b>JUMP</span><i id="jw-r"></i></div></div>
 <div id="mousehint" class="layer dim">Click to aim with the mouse · or turn with <span class="key">← →</span></div>
 
 <div id="hud">
-  <div id="hud-left"><div id="score">0</div><div id="combo"></div></div>
-  <div id="mission"><div id="sector-line">SECTOR 1</div><div id="enemies-line" class="dim"></div></div>
-  <div id="hud-right" class="dim">BEST <span id="best">—</span><div id="best-sector"></div></div>
+  <div id="hud-left" class="housing"><div class="readout"><div id="score">0</div><div id="combo"></div></div></div>
+  <div id="mission" class="housing">
+    <div id="wave"><span id="sector-line">1</span><span id="wave-line"></span></div>
+    <div id="boss" hidden><span id="boss-name"></span><div class="bar"><b id="boss-fill"></b></div></div>
+  </div>
+  <div id="hud-right" class="housing"><div class="readout"><div id="enemies-line"></div><div id="fps" class="dim"></div></div></div>
 </div>
 
 <div id="bottom" class="layer">
-  <canvas id="radar" width="300" height="300"></canvas>
-  <div class="bars">
-    <div>
-      <div class="bar-label">INTEGRITY<span id="hp-text">100</span></div>
-      <div class="bar" id="hp-bar"><b></b></div>
+  <div id="vitals" class="housing"><div class="readout">
+    <canvas id="radar" width="300" height="300"></canvas>
+    <div class="bars">
+      <div>
+        <div class="bar-label">HP<span id="hp-text">100</span></div>
+        <div class="bar" id="hp-bar"><b></b></div>
+      </div>
+      <div>
+        <div class="bar-label"><span id="nova-text">NOVA</span><span class="key">E</span></div>
+        <div class="bar" id="nova-bar"><b></b></div>
+      </div>
+      <div>
+        <div class="bar-label">DASH<span class="key">Shift</span></div>
+        <div class="bar" id="dash-bar"><b></b></div>
+      </div>
     </div>
-    <div>
-      <div class="bar-label"><span>NOVA <span class="key">E</span></span><span id="nova-text">0%</span></div>
-      <div class="bar" id="nova-bar"><b></b></div>
-    </div>
-    <div>
-      <div class="bar-label">DASH<span class="key">Shift</span></div>
-      <div class="bar" id="dash-bar"><b></b></div>
-    </div>
-  </div>
-  <div id="ammo"><div id="weapon-name" class="dim">PULSE RIFLE</div><div id="ammo-count"><b id="ammo-num">24</b> <span id="ammo-max">/ 24</span></div><div id="ammo-state" class="dim"></div></div>
+  </div></div>
+  <div id="ammo" class="housing"><div class="readout">
+    <div id="ammo-state" class="dim"></div>
+    <div id="weapon-name" class="dim">PULSE RIFLE</div>
+    <div id="ammo-count"><b id="ammo-num">24</b> <span id="ammo-max">/ 24</span></div>
+  </div></div>
 </div>
 
 <div id="upgrade"><div>
@@ -410,9 +480,12 @@
 
 <div id="paused" class="screen"><div>
   <h1>PAUSED</h1>
-  <p>Press <span class="key">Esc</span> to resume</p>
-  <p class="leave">Press <span class="key">Q</span> to go back to Game Vibes</p>
-  <p class="dim">Press <span class="key">?</span> for settings</p>
+  <div id="pause-stats"></div>
+  <div id="pause-controls">
+    <span><kbd>Esc</kbd> Resume</span>
+    <span><kbd>?</kbd> Settings</span>
+    <span class="leave"><kbd>Q</kbd> Leave</span>
+  </div>
 </div></div>
 
 <div id="over" class="screen"><div>
@@ -1636,7 +1709,8 @@ function district() {
     const base = displayBackground();
     const g = c.createLinearGradient(0, 0, 0, h);
     g.addColorStop(0, DARK ? base : day.zenith);
-    g.addColorStop(.32, DARK ? blend(base, p.accent, .06) : day.sky);
+    g.addColorStop(.32, DARK ? blend(base, p.blue, .08) : day.sky);
+    if (DARK) g.addColorStop(.39, blend(base, p.accent, .13));
     g.addColorStop(.44, DARK ? blend(base, p.magenta, .24) : day.dawn);
     g.addColorStop(.5, DARK ? blend(base, p.orange, .54) : day.horizon);
     g.addColorStop(1, base);
@@ -1675,7 +1749,9 @@ function district() {
   scene.add(sunDisc);
 
   const lights = surface(256,1024,(c,w,h) => {
-    c.fillStyle = DARK ? blend(p.background,p.muted,.18) : vertical(c,h,day.tower,day.haze);
+    c.fillStyle = DARK
+      ? vertical(c,h,blend(p.background,p.muted,.1),blend(p.background,p.magenta,.07))
+      : vertical(c,h,day.tower,day.haze);
     c.fillRect(0,0,w,h);
     const warm = DARK ? p.orange : day.sun, cool = DARK ? p.cyan : day.lamp;
     for (let y=22;y<h;y+=16) {
@@ -1700,7 +1776,8 @@ function district() {
     c.fillRect(0,0,w,h);
     for (let x=0;x<w;x+=256) for (let y=0;y<h;y+=256) {
       const g = c.createLinearGradient(x,y,x+240,y+240);
-      g.addColorStop(0,blend(base,p.accent,DARK ? .06 : .28));
+      g.addColorStop(0,blend(base,p.accent,DARK ? .075 : .28));
+      if (DARK) g.addColorStop(.38,blend(base,p.blue,.022));
       g.addColorStop(DARK && cfg.oled ? .72 : 1, base);
       c.fillStyle = g;
       c.fillRect(x+4,y+4,248,248);
@@ -1713,7 +1790,7 @@ function district() {
     c.fillRect(232,254,48,4);
     c.fillRect(254,232,4,48);
   }
-  const deck = surface(512, 512, paintDeck, DARK ? 5.5 : 7);
+  const deck = surface(512, 512, paintDeck, 7);
   let paintedBlack = DARK && cfg.oled;
   repaintDistrict = black => {
     if (paintedBlack === black) return;
@@ -1746,7 +1823,9 @@ function district() {
   scene.add(tiles);
 
   const plating = surface(512,512,(c,w,h) => {
-    c.fillStyle = DARK ? blend(p.background,p.muted,.52) : vertical(c,h,day.plate,day.seam);
+    c.fillStyle = DARK
+      ? vertical(c,h,blend(p.background,p.muted,.7),blend(p.background,p.muted,.32))
+      : vertical(c,h,day.plate,day.seam);
     c.fillRect(0,0,w,h);
     c.strokeStyle = DARK ? p.background : day.trim;
     c.lineWidth = 12;
@@ -1761,7 +1840,8 @@ function district() {
     c.stroke();
     c.fillStyle = DARK ? p.background : day.ink;
     c.fillRect(130,112,252,52);
-    if (!DARK) { c.shadowColor = p.cyan; c.shadowBlur = 16; }
+    c.shadowColor = DARK ? p.accent : p.cyan;
+    c.shadowBlur = 16;
     c.fillStyle = DARK ? p.accent : day.lamp;
     c.fillRect(148,132,216,12);
     c.shadowBlur = 0;
@@ -1771,7 +1851,9 @@ function district() {
   });
   // One repeating service bay per span of the arena perimeter.
   const bay = surface(1024, 512, (c,w,h) => {
-    c.fillStyle = DARK ? blend(p.background, p.muted, .25) : vertical(c,h,day.wall,day.seam);
+    c.fillStyle = DARK
+      ? vertical(c,h,blend(p.background,p.muted,.36),blend(p.background,p.muted,.12))
+      : vertical(c,h,day.wall,day.seam);
     c.fillRect(0,0,w,h);
     c.fillStyle = DARK ? blend(p.background, p.accent, .08) : day.trim;
     c.fillRect(0,20,w,68);
@@ -1951,10 +2033,10 @@ function build() {
 
   // Keep the sun visible between the rooflines. Use the tower index for the
   // rooftop designs so scenery changes don't consume gameplay randomness.
-  const towerMat = new THREE.MeshBasicMaterial({map: lights, fog: false, vertexColors: !DARK});
+  const towerMat = new THREE.MeshBasicMaterial({map: lights, fog: false, vertexColors: true});
   const towerEdge = new THREE.LineBasicMaterial({ fog: false, color: DARK ? mix(PALETTE.accent, PALETTE.background, .78) : day.trim });
   const towerGeos = [], towerEdgeGeos = [], place = new THREE.Matrix4(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
-  const sunlight = DARK ? null : col(day.horizon);
+  const sunlight = DARK ? mix(PALETTE.orange, PALETTE.magenta, .3) : col(day.horizon);
   const roofs = [];
   for (let i = 0; i < 26; i++) {
     const a = i / 26 * Math.PI * 2 + random() * 0.15, r = 46 + random() * 38, h = 14 + random() * 40, w = 3 + random() * 6;
@@ -1963,16 +2045,14 @@ function build() {
     if (!sunset) roofs.push({x, z, height, w, i});
     place.compose(new THREE.Vector3(x, height / 2, z), turn.setFromAxisAngle(up, random() * Math.PI), new THREE.Vector3(w, height, w));
     const tower = G.box.clone().applyMatrix4(place);
-    if (!DARK) {
-      // Bake sun-facing facets into the static skyline without extra lights or draws.
-      const normals = tower.attributes.normal, colors = [];
-      for (let j=0; j<normals.count; j++) {
-        const sunward = Math.max(0, .43 * normals.getX(j) - .9 * normals.getZ(j));
-        const shade = .56 + .35 * (r - 46) / 38;
-        colors.push(shade + sunlight.r * sunward, shade + sunlight.g * sunward, shade + sunlight.b * sunward);
-      }
-      tower.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    // Bake sun-facing facets into the static skyline without extra lights or draws.
+    const normals = tower.attributes.normal, colors = [];
+    const shade = .56 + .35 * (r - 46) / 38;
+    for (let j=0; j<normals.count; j++) {
+      const sunward = Math.max(0, .43 * normals.getX(j) - .9 * normals.getZ(j));
+      colors.push(shade + sunlight.r * sunward, shade + sunlight.g * sunward, shade + sunlight.b * sunward);
     }
+    tower.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     towerGeos.push(tower);
     towerEdgeGeos.push(G.boxEdges.clone().applyMatrix4(place));
   }
@@ -2389,10 +2469,11 @@ function build() {
   }
 
   // The HUD's live parts.
-  for (const id of ['hp-bar', 'hp-text', 'nova-bar', 'nova-text', 'dash-bar', 'combo', 'sector-line', 'enemies-line', 'banner', 'banner-title', 'banner-sub',
-    'boss', 'boss-fill', 'boss-name', 'crosshair', 'hitmark', 'vignette', 'flash', 'dmgdir', 'mousehint', 'upgrade', 'cards', 'upgrade-title', 'upgrade-sub', 'best-sector',
-    'ammo', 'ammo-num', 'ammo-max', 'ammo-state', 'reload', 'reload-text', 'reload-bar', 'reload-fill', 'reload-zone', 'reload-cursor', 'weapon-name', 'fps', 'cachemark', 'jumpwarn', 'jw-l', 'jw-r', 'groundglow', 'hud-left', 'hud-right', 'bottom', 'speed', 'killring']) ui[id] = $(id);
+  for (const id of ['hp-bar', 'hp-text', 'nova-bar', 'nova-text', 'dash-bar', 'combo', 'wave', 'sector-line', 'wave-line', 'enemies-line', 'banner', 'banner-title', 'banner-sub',
+    'boss', 'boss-fill', 'boss-name', 'crosshair', 'hitmark', 'vignette', 'flash', 'dmgdir', 'mousehint', 'upgrade', 'cards', 'upgrade-title', 'upgrade-sub',
+    'ammo', 'ammo-num', 'ammo-max', 'ammo-state', 'reload', 'reload-text', 'reload-bar', 'reload-fill', 'reload-zone', 'reload-cursor', 'weapon-name', 'fps', 'cachemark', 'jumpwarn', 'jw-l', 'jw-r', 'groundglow', 'speed', 'killring']) ui[id] = $(id);
   ui.cacheText = ui.cachemark.querySelector('span');
+  ui.readouts = document.querySelectorAll('.readout');
   ui.hpFill = ui['hp-bar'].firstElementChild;
   ui.novaFill = ui['nova-bar'].firstElementChild;
   ui.dashFill = ui['dash-bar'].firstElementChild;
@@ -2514,7 +2595,6 @@ ui.titleBest = () => {
   if (best !== null) parts.push(`Best ${formatScore(best)}`);
   if (bestSector > 0) parts.push(`Sector ${bestSector}`);
   $('title-best').textContent = parts.join('  ·  ');
-  $('best-sector').textContent = bestSector > 0 ? `SECTOR ${bestSector}` : '';
   // Past runs wait behind R on the title, so it stays clear.
   const table = $('runs-title');
   renderRuns(table, runs, null);
@@ -4015,13 +4095,13 @@ function die() {
   saved.set('runs', runs.slice(0, 8));
   const career = saved.get('career', null) ?? {};
   saved.set('career', { runs: (career.runs ?? 0) + 1, kills: (career.kills ?? 0) + kills, time: (career.time ?? 0) + runTime });
-  ui.titleBest();
   renderRuns($('runs-over'), runs.slice(0, 8), run);
   $('over-stats').textContent = `${DF.name} · ${kills} kills · ${acc}% accuracy · ${perfects} perfect reload${perfects === 1 ? '' : 's'} · ${clock(runTime)}` +
     (rank <= 8 && runs.length > 1 ? ` · #${rank} of your runs` : '');
   mouseFire = false;
   if (ui.locked()) document.exitPointerLock();
   endRound();
+  ui.titleBest();
 }
 
 function fireNova() {
@@ -5462,14 +5542,18 @@ function draw(dt, alpha = 1) {
     txt(ui['hp-text'], `${Math.ceil(Math.max(0, hp))} / ${stats.maxHp}`);
     sty(ui.novaFill, 'width', pct(nova));
     cls(ui['nova-bar'], 'ready', nova >= 1);
-    txt(ui['nova-text'], nova >= 1 ? 'READY' : `${Math.floor(nova * 100)}%`);
+    txt(ui['nova-text'], nova >= 1 ? 'READY' : 'NOVA');
     sty(ui.dashFill, 'width', pct(clamp(1 - dashCd / stats.dashCool, 0, 1)));
-    txt(ui.combo, combo >= 2 ? `${combo} COMBO  ×${comboMult()}` : '');
-    txt(ui['sector-line'], `SECTOR ${sector}${wave ? `  ·  WAVE ${wave}/${waves}` : ''}`);
+    txt(ui.combo, combo >= 2 ? `${combo} COMBO ×${comboMult()}` : '');
+    txt(ui['sector-line'], String(sector));
+    txt(ui['wave-line'], wave ? `WAVE ${wave}/${waves}` : '');
     let left = enemies.length + queue.length;
     for (const m of markers) if (m.active) left++;
-    txt(ui['enemies-line'], phase === 'fight' ? `${left} HOSTILE${left === 1 ? '' : 'S'}` : phase === 'intro' ? 'INCOMING' : '');
-    sty(ui.boss, 'display', bossRef ? 'block' : 'none');
+    txt(ui['enemies-line'], phase === 'fight' ? `${left} HOSTILE${left === 1 ? '' : 'S'}` : phase === 'intro' ? 'INCOMING' : 'CLEAR');
+    if (ui.wave.hidden !== !!bossRef) {
+      ui.wave.hidden = !!bossRef;
+      ui.boss.hidden = !bossRef;
+    }
     if (bossRef) {
       sty(ui['boss-fill'], 'width', pct(clamp(bossRef.hp / bossRef.maxHp, 0, 1)));
       txt(ui['boss-name'], bossRef.type === 'thumperBoss' && bossRef.mode === 'cool' ? `${ui.bossBase} · EXPOSED ×2` : ui.bossBase);
@@ -5477,15 +5561,17 @@ function draw(dt, alpha = 1) {
 
     // Ammo, the weapon held, and the reload bar under the crosshair with its perfect zone.
     const low = ammo <= mag * 0.25;
-    txt(ui['ammo-num'], String(reloading && !shellReload() ? 0 : ammo));
+    const magOut = reloading && !shellReload();
+    txt(ui['ammo-num'], String(magOut ? 0 : ammo));
     txt(ui['ammo-max'], `/ ${reserveNow()}`);
-    txt(ui['weapon-name'], w ? `${w.name} · THIS SECTOR` : 'PULSE RIFLE');
+    txt(ui['weapon-name'], w ? w.name : 'PULSE RIFLE');
     sty(ui['weapon-name'], 'color', w ? w.color : '');
     cls(ui.ammo, 'reloading', reloading);
     cls(ui.ammo, 'empty', !reloading && ammo <= 0);
     cls(ui.ammo, 'low', !reloading && low);
     cls(ui.ammo, 'over', overcharged && !reloading);
-    txt(ui['ammo-state'], emerg ? 'OUT OF AMMO' : scavenging ? 'FIND THE CACHE' : reloading ? 'RELOADING' : surge ? `SURGE  ${Math.ceil(surge)}s` : overcharged ? 'OVERCHARGED' : !weapon && reserve <= 0 ? 'NO RESERVE' : low ? 'R  RELOAD' : '');
+    // Reload and cache prompts already appear beside the crosshair.
+    txt(ui['ammo-state'], surge ? `SURGE ${Math.ceil(surge)}s` : overcharged ? 'OVERCHARGED' : '');
     sty(ui.reload, 'display', state === 'playing' && phase !== 'upgrade' && (reloading || low || emerg || scavenging) ? 'block' : 'none');
     sty(ui['reload-bar'], 'display', reloading || emerg ? 'block' : 'none');
     cls(ui['reload-text'], 'warn', !reloading || jamT > 0 || !!emerg);
@@ -5535,8 +5621,7 @@ function draw(dt, alpha = 1) {
   sty(ui.mousehint, 'display', state === 'playing' && phase !== 'upgrade' && wantMouse && !ui.locked() ? 'block' : 'none');
   fpsAcc += dt; fpsFrames++;
   if (fpsAcc >= 0.5) { fpsVal = Math.round(fpsFrames / fpsAcc); fpsAcc = 0; fpsFrames = 0; }
-  sty(ui.fps, 'display', cfg.fps ? 'block' : 'none');
-  if (cfg.fps) txt(ui.fps, `${fpsVal} FPS · ${Math.round(renderScales[scaleIndex] * 100)}%`);
+  txt(ui.fps, cfg.fps ? `${fpsVal} FPS · ${Math.round(renderScales[scaleIndex] * 100)}%` : '');
 
   // The HUD drifts a few pixels the way the player moves (sideways with a strafe, up with a jump,
   // down with a landing), never off the screen; the warnings and sector details stay put.
@@ -5551,8 +5636,10 @@ function draw(dt, alpha = 1) {
     hudY = damp(hudY, clamp(-up * 0.9, -8, 8) + landT * 5, 9, dt);
     const jolt = playing && dmgT > 0.6 ? (dmgT - 0.6) * 8 : 0;
     const tx = clamp(hudX + (visualRandom() * 2 - 1) * jolt, -14, 14), ty = clamp(hudY + (visualRandom() * 2 - 1) * jolt * 0.6, -12, 12);
-    const tr = Math.abs(tx) < 0.05 && Math.abs(ty) < 0.05 ? 'none' : `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px)`;
-    sty(ui['hud-left'], 'transform', tr); sty(ui['hud-right'], 'transform', tr); sty(ui.bottom, 'transform', tr);
+    // Leave room for the independent three-pixel OLED shift inside each panel.
+    const tr = reducedMotion.matches || (Math.abs(tx) < .05 && Math.abs(ty) < .05)
+      ? 'none' : `translate(${(tx*.16).toFixed(1)}px, ${(ty*.16).toFixed(1)}px)`;
+    for (const el of ui.readouts) sty(el, 'transform', tr);
     cls(document.body, 'glitch', playing && dmgT > 0.55);
   }
   // Dashing, streaks rush past the edges of the view.
@@ -5569,7 +5656,7 @@ function draw(dt, alpha = 1) {
 
   // The jump warning: bars close in on JUMP as a ring or a beam nears; red is the moment to jump.
   const warnOn = state === 'playing' && phase !== 'upgrade' && hazardT < 0.9;
-  if (!DARK) cls(ui.reload, 'above', warnOn);
+  cls(ui.reload, 'above', warnOn);
   const warnLvl = !warnOn ? 0 : hazardT < 0.22 ? 2 : 1;
   if (warnLvl > _warnLvl) (warnLvl === 2 ? SFX.jumpNow : SFX.jumpWarn)();
   _warnLvl = warnLvl;
@@ -6082,13 +6169,13 @@ function render() {
 // =============================================================================
 // THE FRAME, PART TWO: screens, rounds and the loop. Keep it.
 // =============================================================================
-$('best').textContent = best === null ? '—' : formatScore(best);
 
 function show(next) {
   if (deployment) finishDeployment();
   wakeDisplay();
   clearTrigger();
   if (next === 'paused' && state === 'playing') {
+    $('pause-stats').textContent = `Sector ${sector}${wave ? ` · Wave ${wave}/${waves}` : ''} · Nova ${Math.floor(nova*100)}%`;
     stopSceneAudio();
     SFX.pause();
   }
@@ -6118,7 +6205,7 @@ function endRound() {
   if (state !== 'playing') return;
   // A first round that scored nothing sets no best worth cheering.
   const isBest = score > (best ?? 0);
-  if (isBest) { best = score; saved.set('best', best); $('best').textContent = formatScore(best); }
+  if (isBest) { best = score; saved.set('best', best); }
   $('over-detail').textContent = `Fell in sector ${sector} with ${fmt(score)} points`;
   $('over-best').textContent = isBest ? 'New best!' : '';
   show('over');
