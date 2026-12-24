@@ -712,8 +712,15 @@ function harness() {
     const rect = id => $(id).getBoundingClientRect();
     const separate = (a, b) => a.right <= b.left || a.bottom <= b.top || b.bottom <= a.top;
     check(separate(rect('hud-left'), rect('mission')) && separate(rect('mission'), rect('hud-right')), 'HUD overlap');
+    check(rect('hud-left').left === 0 && rect('mission').top === 0 && rect('hud-right').right === innerWidth,
+      'top HUD reaches the screen edges');
+    check(rect('vitals').left === 0 && rect('ammo').right === innerWidth &&
+      rect('vitals').bottom === innerHeight && rect('ammo').bottom === innerHeight &&
+      separate(rect('vitals'), rect('ammo')), 'bottom HUD stays in separate corners');
     const shift = cfg.oled && !reducedMotion.matches;
-    check(getComputedStyle($('hud')).animationName === (shift ? 'hudShift' : 'none'), 'HUD motion');
+    check(getComputedStyle($('hud')).animationName === 'none' &&
+      getComputedStyle($('vitals').firstElementChild).animationName === (shift ? 'hudShift' : 'none'),
+      'OLED shifts only the readouts');
     check(getComputedStyle($('crosshair')).translate === 'none', 'fixed aim');
     if (stage === 'reload') {
       check(best >= 1234, 'saved best');
@@ -722,6 +729,18 @@ function harness() {
     // The physical A key produces P on this simulated layout.
     key('KeyA', 'P');
     check(state === 'paused', 'layout-aware pause');
+    check($('pause-stats').textContent.includes(`Sector ${sector}`) &&
+      $('pause-stats').textContent.includes(`${Math.floor(nova*100)}%`), 'pause shows exact charge and sector');
+    const panel = $('paused').firstElementChild.getBoundingClientRect();
+    const shortcuts = [...$('pause-controls').querySelectorAll('span:not([hidden])')];
+    check(panel.left >= 0 && panel.right <= innerWidth && panel.top >= 0 && panel.bottom <= innerHeight &&
+      shortcuts.every(el => el.getBoundingClientRect().top === rect('pause-controls').top),
+      'pause panel fits with shortcuts on one row');
+    check(getComputedStyle($('reload')).visibility === 'hidden', 'pause hides combat prompts');
+    key('Slash', '?');
+    check(state === 'help' && getComputedStyle($('reload')).visibility === 'hidden', 'settings keep prompts hidden');
+    key('Escape');
+    check(state === 'paused', 'closing settings returns to pause');
     const frozen = score;
     shake = 0.5;
     tick(1);
@@ -823,6 +842,9 @@ function harness() {
       startWave(waves);
       steps(360);
       check(bossRef?.type === type && bossRef.active, 'boss spawn ' + n);
+      tick(0);
+      check($('wave').hidden && !$('boss').hidden && rect('boss').height > 0, 'boss replaces wave');
+      check(rect('mission').height < innerHeight * .12, 'compact boss display');
     }
     // Advance a minute of combat without making test results depend on player aim.
     const poolSizes = Object.values(pools).map(pool => pool.length);
@@ -835,6 +857,7 @@ function harness() {
     score = 1234;
     die();
     check(state === 'over' && document.querySelector('#over.show'), 'game over');
+    check($('title-best').textContent.includes(formatScore(best)), 'title reflects the latest record');
     key('Space', ' ');
     check(state === 'playing' && score === 0 && !deployment, 'instant restart');
     tick();
