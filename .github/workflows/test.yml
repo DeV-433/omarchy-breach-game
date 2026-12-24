@@ -17,3 +17,4 @@ jobs:
           echo "c42075bf2cfe20f15be5659c2fd8993ed631ff0a513ef3bbfad09ad0c7c13f1c  $THREE_JS" | sha256sum -c -
           npm install --prefix "$RUNNER_TEMP" --ignore-scripts --no-save playwright-core@1.56.1
           CHROME="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/node_modules" node tests/game.cjs
+          ANGLE=swiftshader CHROME="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/node_modules" node tests/bench.cjs

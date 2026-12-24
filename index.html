@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Breach</title>
-<meta name="version" content="1.2.3">
+<meta name="version" content="1.2.4">
 <link id="web-manifest" href="./manifest.json">
 <meta name="description" content="Neon arena shooter: clear sectors, topple bosses">
 <style>
@@ -143,6 +143,8 @@
     --edge: color-mix(in srgb, var(--accent) 55%, transparent);
     --ink: color-mix(in srgb, var(--foreground) 90%, var(--accent));
   }
+  body.recovering::before { content: 'Graphics interrupted · Waiting for WebGL'; position: fixed;
+    inset: 0; z-index: 100; display: grid; place-items: center; background: var(--background); color: var(--foreground); }
   #loading { background: var(--background, #1a1b26); pointer-events: auto; }
   #loading section { width: min(62vw, 340px); color: var(--ink); }
   #loading svg { display: block; width: 100%; transform: skewX(-10deg); filter: drop-shadow(0 3px var(--accent)); }
@@ -293,6 +295,16 @@
     #radar { width: 38px; }
     #bottom .housing { padding-block: 6px; }
     .bars { gap: 3px 8px; }
+  }
+  @media (min-aspect-ratio: 8/3) {
+    /* Keep readouts within a glance and continue the trim to the corners. */
+    #hud, #bottom { inset-inline: calc(50vw - 133.333vh); }
+    #hud::before, #bottom::before {
+      content: ''; position: absolute; left: calc(133.333vh - 50vw); width: 100vw; height: 2px;
+      background: linear-gradient(90deg, var(--accent), transparent 35% 65%, var(--cyan));
+    }
+    #hud::before { top: 0; }
+    #bottom::before { bottom: 0; }
   }
   @media (max-aspect-ratio: 6/5) {
     #title > div { width: 80vw; }
@@ -588,7 +600,8 @@ const saved = {
   set(key, value) {
     // Replays may change preferences, but never the player's records.
     if (FIXED_SEED && key !== 'settings' && key !== 'muted') return;
-    try { localStorage.setItem(`omarchy-game:${NAME}:${key}`, JSON.stringify(value)); } catch {}
+    try { localStorage.setItem(`omarchy-game:${NAME}:${key}`, JSON.stringify(value)); return true; }
+    catch { return false; }
   },
   remove(key) { try { localStorage.removeItem(`omarchy-game:${NAME}:${key}`); } catch {} },
 };
@@ -650,7 +663,9 @@ scene.add(sun);
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
-  resized();
+  // Update the projection and DOM immediately. Coalesce expensive framebuffer
+  // allocations while a tiling window manager is still changing the bounds.
+  resized(true);
 });
 
 // Keys. isHeld() is what is down now. wasPressed() is what went down since it was last asked: once per
@@ -680,6 +695,7 @@ function wasPressed(action) {
   return false;
 }
 addEventListener('keydown', event => {
+  if (graphicsLost) return;
   if (loading.isConnected) {
     if (!event.repeat && event.code === 'Escape' && history.length > 1) history.back();
     return;
@@ -701,14 +717,26 @@ addEventListener('keydown', event => {
 addEventListener('keyup', event => _held.delete(event.code));
 function loseFocus() {
   _held.clear();
+  _pressed.clear();
+  _stepPressed.clear();
+  clicked = lockLost = false;
+  pendingChoice = -1;
+  clearTrigger();
+  turnDelta.set(0, 0);
+  blurStep.set(0, 0);
   if (state === 'playing') show('paused');
 }
 addEventListener('blur', loseFocus);
-document.addEventListener('visibilitychange', () => { if (document.hidden) loseFocus(); });
+document.addEventListener('visibilitychange', () => {
+  lastFrameTime = null;
+  if (document.hidden) loseFocus();
+  else frozenFrame = false;
+});
 
 // Only the title and end screens use a click to start a round.
 let clicked = false;
 renderer.domElement.addEventListener('pointerdown', event => {
+  if (loading.isConnected || graphicsLost) return;
   if (event.button === 0) clicked = true;
   _unlockSound();
 });
@@ -1171,6 +1199,8 @@ function playClip(name, volume, {rate = 1, at = 0, pan = 0, bus = 'combat', dura
   voices.add(entry);
   cueSlot?.voices.add(entry);
   src.onended = () => {
+    src.disconnect();
+    level.disconnect();
     voices.delete(entry);
     entry.slot?.voices.delete(entry);
   };
@@ -1221,7 +1251,7 @@ function voice(shape, f, to, duration, volume, {at = 0, pan = 0, attack = .003, 
   src.stop(end + .008);
   const entry = {src, gain:g.gain, start:t};
   musicVoices.add(entry);
-  src.onended = () => musicVoices.delete(entry);
+  src.onended = () => { src.disconnect(); g.disconnect(); musicVoices.delete(entry); };
 }
 
 const hz = semis => 73.4162 * 2 ** (semis / 12);  // D2
@@ -1250,6 +1280,7 @@ function wallHum(level, pan) {
     g.gain.value = 0;
     src.connect(filter).connect(g).connect(stereo).connect(mixer.combat);
     src.start();
+    src.onended = () => { src.disconnect(); filter.disconnect(); g.disconnect(); stereo.disconnect(); };
     wallTone = {src, gain:g.gain, filter, stereo};
   }
   wallTone.stereo.pan.setTargetAtTime(cfg.spatial === ORIGINAL ? 0 : pan, now, .04);
@@ -1630,15 +1661,22 @@ function validCheckpoint(c) {
       !Number.isFinite(c.runTime ?? 0) || c.runTime < 0) return null;
   return c;
 }
-let checkpoint = FIXED_SEED ? null : validCheckpoint(saved.get('state', null));
+function readCheckpoint() {
+  if (FIXED_SEED) return null;
+  return validCheckpoint(saved.get('state', null)) ?? validCheckpoint(saved.get('state-backup', null));
+}
+let checkpoint = readCheckpoint();
 function saveCheckpoint() {
   if (FIXED_SEED) return;
   checkpoint = JSON.parse(JSON.stringify({ sector, layout: lastLayout, score, hp, stats, levels, kills, shots, hits, nova, runTime, perfects, ammo, reserve, diff: runDiff }));
-  saved.set('state', checkpoint);
+  // Storage writes are atomic per key. Keep the last committed sector if the
+  // next write fails, and a second validated copy if the primary is damaged.
+  if (saved.set('state', checkpoint)) saved.set('state-backup', checkpoint);
 }
 function clearCheckpoint() {
   if (FIXED_SEED) return;
   checkpoint = null;
+  saved.remove('state-backup');
   saved.remove('state');
 }
 let enemies = [], boxes = [], walls = [];
@@ -1665,7 +1703,7 @@ const quakes = [];        // shockwave rings rolling across the floor
 let stormSpin, bolt, breech, spinRate = 0;
 const coolingRings = [], panels = {};
 const instancePose = new THREE.Matrix4();
-const shellBatches = [], shellFrustum = new THREE.Frustum(), shellBounds = new THREE.Sphere();
+const shellBatches = [], shellByType = {}, shellFrustum = new THREE.Frustum(), shellBounds = new THREE.Sphere();
 let boltCores, boltHalos, bloomPass, floorMaterial, repaintDistrict;
 let lastActivity = performance.now();
 function wakeDisplay() {
@@ -1677,6 +1715,7 @@ for (const event of ['keydown', 'pointerdown', 'pointermove', 'wheel', 'focus'])
 }
 let particles, pPos, pBase, pVel, pLife, pMax, pNext = 0, pCount = 0;
 const P_MAX = 1600;
+let firstSparkWord = Infinity, lastSparkWord = -1;
 const liveSparks = new Uint32Array(Math.ceil(P_MAX / 32));
 let novaRing, novaShell, novaT = 0, novaX = 0, novaZ = 0;
 let radar, rctx, ui = {};
@@ -2028,6 +2067,11 @@ function build() {
   lines.setAttribute('position', new THREE.BufferAttribute(new Float32Array(coverCapacity*G.boxEdges.attributes.position.count*3),3));
   coverEdges = new THREE.LineSegments(lines,coverEdge);
   coverMesh.frustumCulled = coverEdges.frustumCulled = false;
+  // The layout changes instance data, never these world transforms.
+  for (const fixed of [wallMesh, pylonMesh, coverMesh, coverEdges, floor, shadows, grid, farGrid]) {
+    fixed.updateMatrixWorld();
+    fixed.matrixAutoUpdate = false;
+  }
   scene.add(coverMesh,coverEdges);
   buildStations();
 
@@ -2180,9 +2224,18 @@ function build() {
     scene.add(group);
     lwalls.push({ active: false, group, sheetMat, railMat, postMat, sheets, tops, foots, posts, axis: 0, dir: 1, pos: 0, lpos: 0, speed: 0, gap: 0, gap0: 0, gapW: 0, warm: 0, hit: false, prevS: NaN, t: 0, drift: 0 });
   }
+  // Keep the theme hue, lifting dim hostile edges at night and darkening
+  // pale ones by day. The existing wireframes also distinguish close hues.
+  function hostileEdge(color) {
+    const c = col(color);
+    const y = .2126*c.r + .7152*c.g + .0722*c.b;
+    if (!DARK) return c.multiplyScalar(Math.min(.65, .17 / Math.max(.001,y)));
+    c.multiplyScalar(2.2);
+    return y*2.2 < .42 ? c.lerp(col('#ffffff'), (.42-y*2.2)/(1-y*2.2)) : c;
+  }
   const edgeMats = {}, ringMats = {};
   for (const [type, def] of Object.entries(TYPES)) {
-    edgeMats[type] = new THREE.LineBasicMaterial({ color: DARK ? hot(def.color, 2.2) : mix(def.color, '#000000', 0.25) });
+    edgeMats[type] = new THREE.LineBasicMaterial({ color: hostileEdge(def.color) });
     ringMats[type] = new THREE.MeshBasicMaterial({ color: DARK ? hot(def.color, 2.5) : mix(def.color, '#000000', 0.15) });
     const shell = enemyShell(type, def);
     pools[type] = [];
@@ -2192,7 +2245,8 @@ function build() {
       batch.frustumCulled = false; // cull each instance before packing
       batch.count = 1; // one shader warmup draw
       shell.geometry.computeBoundingSphere();
-      shellBatches.push({batch, pool:pools[type]});
+      shellByType[type] = batch;
+      shellBatches.push(batch);
       scene.add(batch);
     }
     for (let i = 0; i < def.pool; i++) pools[type].push(makeEnemy(type, def, edgeMats[type], ringMats[type], shell));
@@ -2495,7 +2549,7 @@ function build() {
   };
   ui.locked = locked;
   canvas.addEventListener('mousedown', event => {
-    if (state === 'help' || state === 'paused' || (state === 'playing' && phase === 'upgrade')) return;
+    if (loading.isConnected || graphicsLost || state === 'help' || state === 'paused' || (state === 'playing' && phase === 'upgrade')) return;
     if (state === 'playing') {
       if (event.button === 0) firePressed = mouseFire = true;
       if (event.button === 2) adsHeld = true;
@@ -2504,7 +2558,19 @@ function build() {
     lock();
   });
   addEventListener('mouseup', event => { if (event.button === 0) mouseFire = false; if (event.button === 2) adsHeld = false; });
+  // Use the earliest relative motion available. A browser also delivers a
+  // coalesced mousemove for these samples. Consume each displacement once.
+  let rawMotion = false;
+  document.addEventListener('pointerrawupdate', event => {
+    if (!locked() || event.pointerType !== 'mouse' || !(event.movementX || event.movementY)) return;
+    rawMotion = true;
+    aim(event);
+  });
   document.addEventListener('mousemove', event => {
+    if (!rawMotion) aim(event);
+    rawMotion = false;
+  });
+  function aim(event) {
     if (!locked() || state !== 'playing' || phase === 'upgrade') return;
     const k = cfg.sens * 0.00165 * (1 - adsK * 0.45);      // slower while zoomed, so aim stays steady
     const previousPitch = pitch;
@@ -2512,15 +2578,16 @@ function build() {
     pitch = clamp(pitch - event.movementY * k * (cfg.invert ? -1 : 1), -1.3, 1.3);
     turnDelta.x -= event.movementX * k;
     turnDelta.y -= pitch - previousPitch;
-  });
+  }
   document.addEventListener('pointerlockchange', () => {
+    rawMotion = false;
     if (locked()) { lockLost = false; return; }
     firePressed = mouseFire = adsHeld = false;
     if (state === 'playing' && phase !== 'upgrade') { lockLost = true; lockLostAt = performance.now(); }
   });
   // A key is a gesture the browser accepts for capturing the mouse again, for whoever aims with it.
   addEventListener('keydown', event => {
-    if (!wantMouse || locked() || ['Escape', 'p', 'q', 'm', '/', '?'].includes(keyBinding(event))) return;
+    if (graphicsLost || !wantMouse || locked() || ['Escape', 'p', 'q', 'm', '/', '?'].includes(keyBinding(event))) return;
     if (state === 'playing' && phase === 'upgrade') {
       const pick = ['Digit1', 'Digit2', 'Digit3'].indexOf(event.code);
       if (upgradeT < .5 || (!ACTIONS.action.includes(event.code) && (pick < 0 || pick >= choices.length))) return;
@@ -2554,10 +2621,6 @@ function build() {
 async function warmup() {
   const hidden = [];
   for (const root of [scene, gunScene]) root.traverse(o => { if (!o.visible) { hidden.push(o); o.visible = true; } });
-  // Three polls KHR_parallel_shader_compile when supported. Finish each target
-  // before changing the program associated with a shared material.
-  const compileScenes = () => Promise.all([renderer.compileAsync(scene, camera), renderer.compileAsync(gunScene, camera)]);
-  await Promise.all([compileScenes(), blurPass.compile()]);
   // Exercise the real passes with one example per pool, including its lasers,
   // tails and beams. The loading screen covers these throwaway frames.
   for (const pool of [...Object.values(pools), markers, tracers, pickups, weaponDrops, ammoDrops]) {
@@ -2567,6 +2630,14 @@ async function warmup() {
       if (o.extra) for (const part of o.extra) part.visible = false;
     }
   }
+  // compileAsync traverses invisible children too. Give it just the sample
+  // branches, borrowing lights and fog from the live scene without reparenting.
+  const samples = new THREE.Group();
+  for (const branch of scene.children) if (branch.visible && !branch.isLight) samples.children.push(branch);
+  const compileScenes = () => Promise.all([
+    renderer.compileAsync(samples, camera, scene), renderer.compileAsync(gunScene, camera)
+  ]);
+  await Promise.all([compileScenes(), blurPass.compile()]);
   renderer.render(scene, camera);
   renderer.render(gunScene, camera);
   if (composer) {
@@ -3076,7 +3147,7 @@ function drawRelays() {
 }
 
 function buildArena(layout) {
-  shadowCached = false;
+  shadowCached = null;
   const blocks = layout.blocks();
   boxes = walls.slice();
   // Alternate low vaults and tall windbreaks around the perimeter. Leave
@@ -3094,6 +3165,8 @@ function buildArena(layout) {
       x+w*edge.getX(j), h*(.5+edge.getY(j)), z+d*edge.getZ(j));
     boxes.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2, h });
   });
+  radarCover = new Path2D();
+  for (const b of boxes) radarCover.rect(b.minX, b.minZ, b.maxX - b.minX, b.maxZ - b.minZ);
   coverMesh.instanceMatrix.needsUpdate = true;
   lines.needsUpdate = true;
   coverEdges.geometry.setDrawRange(0,blocks.length*edge.count);
@@ -3213,7 +3286,8 @@ function sizeBuffers() {
   composer?.setSize(innerWidth * ratio, innerHeight * ratio);
 }
 
-function resized() {
+let resizeDue = 0;
+function resized(defer = false) {
   gameplayZoom = viewZoom(camera.aspect, cfg.fov, cfg.fovFit);
   // Keep both columns and the upgrade choices visible in tiled windows.
   const style = document.documentElement.style;
@@ -3225,7 +3299,9 @@ function resized() {
   scaleIndex = cfg.resolution === 2 ? 2 : 0;
   sampleTime = sampleFrames = fastWindows = 0;
   recoveryWindows = 4; testingRaise = false;
-  sizeBuffers();
+  resizeDue = defer ? performance.now() + 90 : 0;
+  if (!defer) sizeBuffers();
+  frozenFrame = false;
 }
 
 function adaptResolution(dt) {
@@ -3317,6 +3393,7 @@ function clearWorld() {
   for (const p of popups) { p.active = false; p.el.style.display = 'none'; }
   pCount = pNext = 0;
   liveSparks.fill(0);
+  firstSparkWord = Infinity; lastSparkWord = -1;
   particles.geometry.setDrawRange(0, 0);
   particles.visible = false;
   novaT = 0;
@@ -3356,6 +3433,8 @@ function startSector(n, restored = null) {
   px = 0; pz = SPAWN_Z; pvx = 0; pvz = 0; yaw = 0; pitch = 0;
   // A fresh sector must start in the same state as its saved checkpoint.
   invuln = dashT = dashCd = jumpBuf = coyote = landT = 0;
+  lastHp = hp; novaReady = nova >= 1; dashReady = true; ammoAlert = false;
+  rig.scale.setScalar(1);
   resetWeaponPose();
   fireCool = kickDebt = adsK = 0;
   walkT = turnVel = strafeIn = roll = shake = 0;
@@ -5050,6 +5129,8 @@ function burst(x, y, z, color, count, speed, life = 0.6, gravity = 9) {
     const word = k >>> 5, bit = 1 << (k & 31);
     if (!(liveSparks[word] & bit)) pCount++;
     liveSparks[word] |= bit;
+    firstSparkWord = Math.min(firstSparkWord, word);
+    lastSparkWord = Math.max(lastSparkWord, word);
     pVel[k * 3 + 1] -= gravity === 0 ? pVel[k * 3 + 1] : 0;
   }
 }
@@ -5075,8 +5156,7 @@ function banner(title, sub, seconds) {
 // ---- drawing -------------------------------------------------------------------------
 // Enemies and sparks are drawn from their own small functions, which the engine optimizes fully.
 function drawEnemies(live, alpha) {
-  for (const type in pools) for (const e of pools[type]) {
-    if (!e.active) continue;
+  for (const e of enemies) {
     const g = e.group, p = e.parts;
     const grow = 1 + e.pop * 0.6 * Math.sin(e.pop * Math.PI);
     g.scale.setScalar(Math.max(0.05, (1 - e.pop) * 1 + e.pop * 0.1) * grow);
@@ -5217,7 +5297,7 @@ function stepParticles(live) {
   // occupied slots in ascending order and pack only survivors for the GPU.
   const {position, color} = particles.geometry.attributes;
   let n = 0;
-  for (let word = 0; word < liveSparks.length; word++) {
+  for (let word = firstSparkWord; word <= lastSparkWord; word++) {
     for (let bits = liveSparks[word]; bits; bits &= bits - 1) {
       const bit = bits & -bits;
       const k = word * 32 + 31 - Math.clz32(bit);
@@ -5232,6 +5312,8 @@ function stepParticles(live) {
       n++;
     }
   }
+  while (firstSparkWord <= lastSparkWord && !liveSparks[firstSparkWord]) firstSparkWord++;
+  while (lastSparkWord >= firstSparkWord && !liveSparks[lastSparkWord]) lastSparkWord--;
   pCount = n;
   particles.geometry.setDrawRange(0, n);
   if (n) {
@@ -5245,13 +5327,17 @@ function uploadPrefix(attribute, count) {
   attribute.needsUpdate = true;
 }
 
-// Fit the 16:9 reference frustum without cropping either axis. Three.js
+// Fit the 16:9 reference frustum in ordinary windows. Three.js
 // already expands horizontally at wide aspects. For narrower windows zoom
 // out vertically, easing toward 135° to limit distortion in very thin panes.
 // Base the correction on the resting lens so ADS and dash keep their ratios.
 function viewZoom(aspect, baseFov, fit) {
   const reference = 16 / 9;
-  if (fit !== 0 || aspect >= reference) return 1;
+  if (fit !== 0) return 1;
+  // Beyond 21:9 taper horizontal expansion to soften stretching at the edges.
+  // Keep the vertical crop small even at the widest supported lens.
+  if (aspect > 21/9) return 1 + .14 * Math.tanh((aspect - 21/9) * .7);
+  if (aspect >= reference) return 1;
   const halfDegree = Math.PI / 360;
   const tangent = Math.tan(baseFov * halfDegree);
   const zoom = aspect / reference;
@@ -5325,7 +5411,31 @@ function advanceDeployment(dt) {
   d.raise = 1-THREE.MathUtils.smoothstep(t,.42,1);
 }
 
-function draw(dt, alpha = 1) {
+// Probe along the actual barrel after recoil, ADS and attachment transforms.
+// Scaling around the eye keeps the sight picture intact. Retract immediately,
+// easing only on the way out so a quick turn cannot put the muzzle through cover.
+const barrel = new THREE.Vector3();
+function fitWeapon(live) {
+  if (!gun.visible || deployment) { rig.scale.setScalar(1); return; }
+  barrel.copy(muzzleFlash.position).multiply(gun.scale).applyQuaternion(gun.quaternion)
+    .add(gun.position).applyQuaternion(rig.quaternion);
+  const {x,y,z} = camera.position;
+  const distance = rayWorld(x,y,z,barrel.x,barrel.y,barrel.z,1.25);
+  const limit = clamp(distance - .09, .18, 1);
+  const scale = Math.min(limit, reducedMotion.matches ? 1 : damp(rig.scale.x, 1, 16, live));
+  rig.scale.setScalar(scale);
+  if (!reducedMotion.matches) {
+    gun.rotation.x -= .22*(1-scale)*(1-adsK);
+    gun.position.y -= .055*(1-scale)*(1-adsK);
+  }
+}
+
+function highlight(el, color) {
+  if (reducedMotion.matches || state !== 'playing' || phase === 'upgrade') return;
+  el.animate([{boxShadow: '0 0 7px var(--' + color + ')'}, {boxShadow: 'none'}], {duration: 450, easing:'ease-out'});
+}
+let lastHp = 0, novaReady = false, dashReady = true, ammoAlert = false;
+function draw(dt, alpha = 1, elapsed = dt) {
   if (deployment) advanceDeployment(dt);
   adaptResolution(dt);
   updateMusic();
@@ -5337,7 +5447,7 @@ function draw(dt, alpha = 1) {
   time += live;
   document.body.classList.toggle('attract', !played && (state === 'title' || state === 'help'));
 
-  motes.rotation.y += dt * 0.01;
+  motes.rotation.y += live * 0.01;
   motes.position.y = Math.sin(time * 0.3) * 0.3;
 
   drawRelays();
@@ -5524,6 +5634,7 @@ function draw(dt, alpha = 1) {
   cycleWeapon(live,rk);
   // The railgun extends beyond the standard barrel.
   muzzleFlash.position.z = weapon === 'rail' ? -.74 : -.66;
+  fitWeapon(live);
   muzzleFlash.visible = muzzleT > 0;
   muzzleFlash.scale.setScalar(0.6 + muzzleT * (0.6 + visualRandom() * 0.6));
   muzzleFlash.rotation.z = visualRandom() * 3;
@@ -5561,6 +5672,15 @@ function draw(dt, alpha = 1) {
 
     // Ammo, the weapon held, and the reload bar under the crosshair with its perfect zone.
     const low = ammo <= mag * 0.25;
+    const alert = low && !reloading;
+    if (hp < lastHp) highlight(ui['hp-bar'], 'red');
+    if (nova >= 1 && !novaReady) highlight(ui['nova-bar'], 'yellow');
+    if (dashCd <= 0 && !dashReady) highlight(ui['dash-bar'], 'cyan');
+    if (alert && !ammoAlert) highlight(ui['ammo-num'], 'yellow');
+    lastHp = hp;
+    novaReady = nova >= 1;
+    dashReady = dashCd <= 0;
+    ammoAlert = alert;
     const magOut = reloading && !shellReload();
     txt(ui['ammo-num'], String(magOut ? 0 : ammo));
     txt(ui['ammo-max'], `/ ${reserveNow()}`);
@@ -5619,7 +5739,7 @@ function draw(dt, alpha = 1) {
     }
   }
   sty(ui.mousehint, 'display', state === 'playing' && phase !== 'upgrade' && wantMouse && !ui.locked() ? 'block' : 'none');
-  fpsAcc += dt; fpsFrames++;
+  fpsAcc += elapsed; fpsFrames++;
   if (fpsAcc >= 0.5) { fpsVal = Math.round(fpsFrames / fpsAcc); fpsAcc = 0; fpsFrames = 0; }
   txt(ui.fps, cfg.fps ? `${fpsVal} FPS · ${Math.round(renderScales[scaleIndex] * 100)}%` : '');
 
@@ -5709,7 +5829,12 @@ function txt(el, v) { if (el._t !== v) { el._t = v; el.textContent = v; } }
 function sty(el, prop, v) { const c = el._s ??= {}; if (c[prop] !== v) { c[prop] = v; el.style[prop] = v; } }
 function cls(el, name, on) { const c = el._c ??= {}; if (c[name] !== on) { c[name] = on; el.classList.toggle(name, on); } }
 
-const RADAR_RINGS = [1, 0.66, 0.33];
+let radarCover;
+const radarRings = new Path2D();
+for (const r of [146, 146*.66, 146*.33]) {
+  radarRings.moveTo(r, 0);
+  radarRings.arc(0, 0, r, 0, Math.PI*2);
+}
 let _rx = 0, _ry = 0;
 function drawRadar() {
   // Drawn every frame without allocating anything, so it never feeds the garbage collector.
@@ -5723,7 +5848,7 @@ function drawRadar() {
   c.globalAlpha = 1;
   c.strokeStyle = PALETTE.muted;
   c.lineWidth = 2;
-  for (const r of RADAR_RINGS) { c.beginPath(); c.arc(0, 0, R * r, 0, Math.PI * 2); c.stroke(); }
+  c.stroke(radarRings);
   // A sweep, for life.
   const sweep = time * 2.4;
   c.globalAlpha = 0.25;
@@ -5738,9 +5863,7 @@ function drawRadar() {
   c.translate(-px, -pz);
   c.fillStyle = PALETTE.muted;
   c.globalAlpha = 0.7;
-  c.beginPath();
-  for (const b of boxes) c.rect(b.minX, b.minZ, b.maxX - b.minX, b.maxZ - b.minZ);
-  c.fill();
+  c.fill(radarCover);
   c.restore();
   const plot = (x, z) => { const dx = x - px, dz = z - pz; _rx = (dx * cy - dz * sy) * k; _ry = (dx * sy + dz * cy) * k; };
   for (const m of markers) {
@@ -5843,6 +5966,7 @@ function drawRadar() {
 function saveSettings() { saved.set('settings', cfg); applySettings(); }
 function displayBackground() { return DARK && cfg.oled ? '#000000' : PALETTE.background; }
 function applySettings() {
+  frozenFrame = false;
   gameplayZoom = viewZoom(camera.aspect, cfg.fov, cfg.fovFit);
   setVolume();
   if (!cfg.blur || (composer && cfg.bloom)) releaseScreenCopy();
@@ -6121,40 +6245,55 @@ function optimizeBloom(bloom, output) {
 // Pack the same CPU-computed model-view matrices as individual meshes. A
 // world-space instance would round twice when the GPU applies the view matrix.
 function packShells() {
-  if (!enemies.length) {
-    for (const {batch} of shellBatches) { batch.visible = false; batch.count = 0; }
-    return;
-  }
+  for (const batch of shellBatches) { batch.visible = false; batch.count = 0; }
+  if (!enemies.length) return;
   camera.updateMatrixWorld(); // include the final frame's camera shake
   shellFrustum.setFromProjectionMatrix(instancePose.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-  for (const {batch, pool} of shellBatches) {
-    let count = 0;
-    for (const e of pool) {
-      if (!e.active) continue;
-      const world = e.parts.shell.matrixWorld;
-      shellBounds.copy(batch.geometry.boundingSphere).applyMatrix4(world);
-      if (!shellFrustum.intersectsSphere(shellBounds)) continue;
-      batch.setMatrixAt(count++, instancePose.multiplyMatrices(camera.matrixWorldInverse, world));
-    }
-    batch.count = count;
-    batch.visible = count > 0;
-    if (!count) continue;
+  for (const e of enemies) {
+    const batch = shellByType[e.type];
+    if (!batch) continue; // Boss decorations are individual meshes.
+    const world = e.parts.shell.matrixWorld;
+    shellBounds.copy(batch.geometry.boundingSphere).applyMatrix4(world);
+    if (!shellFrustum.intersectsSphere(shellBounds)) continue;
+    batch.setMatrixAt(batch.count++, instancePose.multiplyMatrices(camera.matrixWorldInverse, world));
+  }
+  for (const batch of shellBatches) {
+    if (!batch.count) continue;
+    batch.visible = true;
     // Instances are already in view space, so the batch's model-view is identity.
     batch.matrixWorld.copy(camera.matrixWorld);
-    uploadPrefix(batch.instanceMatrix, count);
+    uploadPrefix(batch.instanceMatrix, batch.count);
   }
 }
 
-let shadowCached = false;
-renderer.domElement.addEventListener('webglcontextrestored', () => { shadowCached = false; });
+let shadowCached = null, frozenFrame = false, graphicsLost = false;
+renderer.domElement.addEventListener('webglcontextlost', event => {
+  event.preventDefault();
+  graphicsLost = true;
+  loseFocus();
+  document.body.classList.add('recovering');
+});
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  // Three restores its WebGL state first. Invalidate our cached targets too.
+  releaseScreenCopy();
+  shadowCached = null;
+  frozenFrame = graphicsLost = false;
+  document.body.classList.remove('recovering');
+  lastFrameTime = null;
+});
+const movingCaster = o => o.active;
 function render() {
-  for (const branch of scene.children) if (branch.visible) branch.updateMatrixWorld();
+  for (const branch of scene.children) if (branch.visible && branch.matrixAutoUpdate) branch.updateMatrixWorld();
   packShells();
-  // Refresh once after entering a frozen screen. The camera and background
-  // keep moving, but neither appears in the directional light's shadow map.
+  // The title camera moves independently of the directional shadow map.
   const still = state === 'title' || state === 'paused' || state === 'help' || (state === 'playing' && phase === 'upgrade');
-  renderer.shadowMap.autoUpdate = !still || !shadowCached;
-  shadowCached = still;
+  // Only pylons and cover cast shadows between waves. Reuse their exact
+  // map until a caster moves, disappears, or a new layout is installed.
+  const moving = enemies.length || cache.active ||
+    pickups.some(movingCaster) || weaponDrops.some(movingCaster) || ammoDrops.some(movingCaster);
+  const cacheKey = still ? 'frozen' : moving ? null : 'arena';
+  renderer.shadowMap.autoUpdate = !cacheKey || cacheKey !== shadowCached;
+  shadowCached = cacheKey;
   if (composer && cfg.bloom) { composer.render(); return; }
   renderer.autoClear = true;
   renderer.render(scene, camera);
@@ -6184,6 +6323,7 @@ function show(next) {
     SFX.resume();
     enemies.forEach(resumeWarning);
   }
+  frozenFrame = false;
   state = next;
   if (next === 'help') renderSettings();
   for (const id of ['title', 'paused', 'over', 'help']) $(id).classList.toggle('show', id === next);
@@ -6214,12 +6354,27 @@ function endRound() {
 for (const line of document.querySelectorAll('.leave')) line.hidden = history.length <= 1;
 
 // The loop: keys → fixed-step simulation → draw → render. Game rules never run in draw.
-const STEP = 1 / 120, _clock = new THREE.Clock();
+const STEP = 1 / 120;
+let lastFrameTime = null;
 let lastScore = null;
 let _accumulator = 0;
 
-function frame() {
-  const dt = Math.min(_clock.getDelta(), 0.1);       // a hidden window must not leap ahead
+// Animation timestamps follow the display cadence even when work earlier
+// in the same browser frame delays our callback.
+function frame(now = performance.now()) {
+  const elapsed = lastFrameTime === null ? 0 : Math.max(0, now - lastFrameTime) / 1000;
+  lastFrameTime = now;
+  advanceFrame(elapsed);
+}
+
+function advanceFrame(elapsed) {
+  if (graphicsLost || document.hidden) return;
+  if (resizeDue && performance.now() >= resizeDue) {
+    resizeDue = 0;
+    sizeBuffers();
+    frozenFrame = false;
+  }
+  const dt = Math.min(elapsed, 0.1); // Bound simulation only. FPS includes long frames.
 
   if (wasPressed('mute')) {
     _muted = !_muted;
@@ -6268,7 +6423,16 @@ function frame() {
   _pressed.clear();
   clicked = false;
 
-  draw(dt, _accumulator / STEP);
+  // Keep polling controls and OLED inactivity on every animation tick. The
+  // compositor can retain a frozen arena without another GPU submission.
+  const freeze = state === 'paused' || state === 'help' || (state === 'playing' && phase === 'upgrade');
+  if (freeze) shake = 0;
+  if (freeze && frozenFrame) {
+    document.body.classList.toggle('idle', cfg.oled && performance.now() - lastActivity >= 60000);
+    return;
+  }
+  frozenFrame = freeze;
+  draw(dt, _accumulator / STEP, elapsed);
   if (score !== lastScore) { lastScore = score; txt($('score'), formatScore(score)); }
   shake = reducedMotion.matches ? 0 : Math.max(0, shake - dt);
   const shakeX = (visualRandom() - 0.5) * shake, shakeY = (visualRandom() - 0.5) * shake;

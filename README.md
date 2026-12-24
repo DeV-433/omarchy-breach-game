@@ -1,10 +1,19 @@
-# Breach v1.2.3
+# Breach v1.2.4
 
 A neon arena first-person shooter for [Omarchy](https://omarchy.org)'s Game Vibes. Fight sector after sector of a hostile grid, pick an upgrade after each one, and topple a boss every fifth sector: a Warden and the Thumper by turns. It runs endlessly: your score and the furthest sector you reach are saved, along with your best runs, and a run in progress is saved at the start of every sector so you can pick it up later.
 
 It's one HTML file built on three.js. It takes on your desktop's Omarchy theme, with glowing bloom in dark themes.
 
-## What's new in 1.2.3
+## What's new in 1.2.4
+
+- Pause, settings and upgrade screens reuse the last rendered arena until it changes. Empty arenas reuse their shadow map. Resizing a tiled window batches changes to the 3D buffers.
+- Shader preparation skips duplicate pool entries. Combat updates visit active enemies and occupied blocks of sparks. Radar rings and cover paths are cached.
+- Frame timing follows the display clock. Slow frames count fully in the FPS readout while physics keeps its 120 Hz step. Mouse aim uses early movement events when available. Switching workspaces clears pending inputs.
+- Weapons pull back near cover. Enemy outlines adjust to theme brightness. Damage, low ammo and recharged abilities briefly highlight the existing readouts. Reduced motion disables the highlights.
+- On superwide displays, the HUD stays closer to the center and Auto FOV reduces edge stretching.
+- WebGL interruptions pause the run until graphics return. A second local copy protects sector checkpoints against damaged data. Finished audio sources disconnect from the mixer.
+
+## 1.2.3
 
 - The HUD extends from the screen edges and takes up less space in short and narrow windows. Boss health replaces the wave display during boss fights.
 - Pause shows your sector, wave and exact Nova charge above one row of shortcuts. Combat prompts disappear until you resume. Personal records are on the title screen.
@@ -77,7 +86,7 @@ Breach then appears in Game Vibes in the app launcher (Super + Space).
 - **Afterglow.** Web Audio plays the adaptive score live. The score builds as the arena fills, with a high arpeggio for the Warden and a low, syncopated pulse for the Thumper. Jump warnings and sniper locks briefly lower both music and combat sounds. Set Music volume to zero to hear effects alone.
 - **Spatial audio.** Headphones (default) uses binaural HRTF positioning for ordinary stereo headphones. Speakers uses stereo panning. Both follow your view, soften sounds behind cover and add distance, Doppler shifts and short arena reflections. Off disables world positioning and reflections. Music, menu sounds and urgent jump cues stay independent of your view. The game outputs stereo and needs no surround driver.
 - **Settings.** Press `?` and click a tab or use Tab and Shift+Tab to switch between Gameplay, Display, Audio and Controls. Use ↑ ↓ to select a setting and ← → to change it. Changes save automatically.
-- **FOV scaling.** Auto (default) uses your Field of view setting as the vertical angle at 16:9. Wider windows reveal more on the sides. Taller windows expand the vertical view to preserve horizontal coverage. Above 120° of vertical view, the correction tapers toward 135° to limit edge distortion, so very narrow windows may still show less on the sides. Aiming and dashing keep their zoom ratios. Choose Fixed vertical under Display to use the original camera behavior.
+- **FOV scaling.** Auto (default) uses your Field of view setting as the vertical angle at 16:9. Wider windows reveal more on the sides. Beyond 21:9, Auto slightly narrows the vertical view to soften peripheral stretching. Taller windows expand the vertical view to preserve horizontal coverage. Above 120° of vertical view, the correction tapers toward 135° to limit edge distortion, so very narrow windows may still show less on the sides. Aiming and dashing keep their zoom ratios. Choose Fixed vertical under Display to use the original camera behavior.
 - **Motion blur.** Under Display, choose Off, Low (default), Medium or High. Mouse and keyboard turns blur the arena in the direction of motion. The weapon and HUD stay sharp, and aiming down sights reduces the effect. Reduced motion disables it. With bloom on, the game applies blur in the existing output shader. With bloom off, turns require an extra framebuffer copy and draw. Choose Off to avoid that cost.
 - **OLED mode.** Open Display in `?` to switch it on or off. It starts on for dark themes and off for light themes. Dark themes get a black backdrop, deeper floor shadows and softer bloom. In either theme, OLED mode reduces full-screen flashes, lowers HUD brightness and moves the readouts by up to three pixels while keeping the borders and your aim fixed. Reduced motion disables the shift. Menus dim after a minute of inactivity and wake on input.
 - **3D resolution.** Native is the default and stays at 100% render scale (up to 2× device pixel ratio). Existing saved choices are preserved. Dynamic adjusts between 65% and 100% based on sustained frame times. Choose 75% for a fixed lower GPU load. Menus and the HUD stay at full resolution.
@@ -93,6 +102,7 @@ browser profile. It never reads or changes your saved scores.
 deps=$(mktemp -d)
 npm install --prefix "$deps" --ignore-scripts --no-save playwright-core@1.56.1
 NODE_PATH="$deps/node_modules" node tests/game.cjs
+NODE_PATH="$deps/node_modules" node tests/bench.cjs
 ```
 
 Set `CHROME` and `THREE_JS` to override the executable and renderer paths.
@@ -103,5 +113,14 @@ volume controls, warning cancellation, crowded fights and pause cleanup.
 Startup checks cover input during loading, reduced motion and the fallback for
 browsers without parallel shader compilation. Performance checks cover collision
 order, particle wraparound, instance culling, paused shadows, buffer resizing
-and spatial audio reuse.
+and spatial audio reuse. The suite also simulates a damaged save and WebGL
+context loss and restoration where supported.
+
+The benchmark runs seeded crowd, boss and pause scenarios at 800×450. It
+measures frame times including GPU readback, counts draw calls and checks for
+resource growth across repeated sector changes. Use the same machine and
+browser to compare builds. Pass an older HTML file as the first argument to
+benchmark that version. Timings are diagnostic. The checks require stable GPU
+resource counts and no further arena draws once pause settles.
+
 Game versions use major.minor.patch in the page metadata.
