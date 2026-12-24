@@ -191,6 +191,15 @@ function harness() {
       stopSceneAudio();
     }
     cfg.spatial = HEADPHONES;
+    worldSound(SFX.quakeRoll, 4, 1, -5);
+    const firstPath = [...fxVoices][0].slot, oldRoom = mixer.room, impulse = mixer.impulse;
+    const freed = ended([...firstPath.voices].map(v => v.src));
+    stopSceneAudio();
+    check(!firstPath.wet && !mixer.room, 'disconnect previous reflections immediately');
+    await Promise.race([freed, wait(500).then(() => check(false, 'spatial path failed to retire'))]);
+    worldSound(SFX.quakeRoll, -4, 1, -5);
+    check([...fxVoices][0].slot === firstPath && firstPath.wet && mixer.impulse === impulse &&
+      mixer.room !== oldRoom, 'reuse panner and impulse with a fresh room return');
     for (let i = 0; i < SPATIAL_LIMIT * 2; i++) worldSound(SFX.quakeRoll, 4, 1, -5);
     check(fxVoices.size < SPATIAL_LIMIT && [...fxVoices].every(v => v.slot), 'world saturation reserves warning paths');
     const sniper = {active:true, audioGeneration:1, mode:'aim', x:3, z:4, def:{y0:0,y1:3}};
@@ -225,6 +234,64 @@ function harness() {
     check(!fxVoices.size, 'finished voices released');
     localStorage.clear();
   };
+  function checkPerformance() {
+    startSector(12);
+    // Overwrite a full ring across the signed bit boundary. When the old
+    // sparks die, only the new positions and colors should reach the GPU.
+    burst(1,2,3,PALETTE.red,P_MAX,0,.01);
+    burst(4,5,6,PALETTE.green,33,0,1);
+    check(pCount === P_MAX, 'bounded spark ring');
+    stepParticles(.02);
+    const pg = particles.geometry;
+    check(pCount === 33 && pg.drawRange.count === 33 && pg.attributes.position.getX(32) === 4,
+      'pack live sparks in slot order');
+    for (const attr of [pg.attributes.position, pg.attributes.color]) {
+      check(attr.updateRanges.length === 1 && attr.updateRanges[0].count === 99, 'partial spark uploads');
+    }
+    stepParticles(2);
+    check(!pCount && !pg.drawRange.count, 'last spark retires');
+
+    // A dense cluster crosses cell and 32-bit word boundaries. Compare
+    // against ordered all-pairs separation, including movement within a step.
+    for (const [kind, count] of [['drone',40],['gunner',16],['brute',8],['charger',8]]) {
+      for (let i=0; i<count; i++) activate(kind, (i%7-3)*.51, (i%11-5)*.41);
+    }
+    const reference = enemies.map(e => ({x:e.x, z:e.z, def:e.def}));
+    for (let tick = 0; tick < 4; tick++) {
+      nearbyX.fill(0); nearbyZ.fill(0);
+      enemies.forEach(indexEnemy);
+      for (let i = enemies.length-1; i >= 0; i--) {
+        const e = enemies[i], ref = reference[i];
+        for (const other of reference) separatePair(ref, other);
+        separateNearby(e);
+        check(e.x === ref.x && e.z === ref.z, 'ordered separation ' + i);
+        indexEnemy(e, i);
+      }
+    }
+    startSector(1);
+    const charger = activate('charger', 1, pz-5);
+    charger.mode = 'windup';
+    charger.modeT = .4;
+    charger.pop = 0;
+    activate('charger', -1, pz-5).pop = 0;
+    activate('charger', 1, pz+5).pop = 0;
+    draw(STEP,1);
+    render();
+    const shell = shellBatches.find(s => s.pool === pools.charger).batch;
+    check(shell.count === 2, 'batch visible decorations and cull the one behind the camera');
+    const x = charger.parts.body.position.x;
+    show('paused');
+    draw(STEP,0); render();
+    check(renderer.shadowMap.autoUpdate, 'first paused frame captures shadows');
+    draw(STEP,0); render();
+    check(!renderer.shadowMap.autoUpdate && charger.parts.body.position.x === x, 'freeze windup and reuse shadows');
+    show('playing');
+    draw(STEP,0); render();
+    check(renderer.shadowMap.autoUpdate, 'restore moving shadows on resume');
+    startSector(2);
+    draw(STEP,0); render();
+    check(!shell.visible && !shell.count, 'no stale instances after a sector change');
+  }
   function checkFiring() {
     const button = (type, button = 0) => renderer.domElement.dispatchEvent(
       new MouseEvent(type, { button, bubbles: true }));
@@ -507,7 +574,7 @@ function harness() {
     check(grounded, 'discard pause-screen jump');
     check(bossBursts.index === 1, 'boss effects resume');
     startSector(6);
-    check(!bossBursts && !pAliveT && !popups.some(p => p.active), 'discard old effects');
+    check(!bossBursts && !pCount && !popups.some(p => p.active), 'discard old effects');
   }
   window.runChecks = stage => {
     check(state === 'title' && !runOn, 'title has no active run');
@@ -592,6 +659,16 @@ function harness() {
       const ratio = Math.min(devicePixelRatio, 2) * (native ? 1 : .75);
       check(renderer.domElement.width === Math.floor(innerWidth * ratio), '3D buffer width');
       if (composer) check(composer.readBuffer.width === innerWidth * ratio, 'HDR buffer width');
+      if (composer) {
+        const bright = bloomPass.renderTargetBright;
+        check(bright.width === Math.round(innerWidth * ratio * .6 / 2), 'bloom resolution');
+        let disposals = 0;
+        const count = () => disposals++;
+        bright.addEventListener('dispose', count);
+        sizeBuffers();
+        bright.removeEventListener('dispose', count);
+        check(!disposals, 'unchanged size keeps bloom buffers');
+      }
     }
     const rect = id => $(id).getBoundingClientRect();
     const separate = (a, b) => a.right <= b.left || a.bottom <= b.top || b.bottom <= a.top;
@@ -630,6 +707,7 @@ function harness() {
       checkCombat();
       checkArena();
       checkArenaEdges();
+      checkPerformance();
       return;
     }
     key('Space', ' ');

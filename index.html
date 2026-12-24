@@ -4,12 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Breach</title>
-<meta name="version" content="1.1.0">
+<meta name="version" content="1.2.0">
 <link id="web-manifest" href="./manifest.json">
 <meta name="description" content="Neon arena shooter: clear sectors, topple bosses">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--background); color: var(--foreground); font-family: ui-monospace, "JetBrainsMono Nerd Font", monospace; }
   canvas { display: block; }
+  body > canvas { width: 100%; height: 100%; }
   .layer { position: fixed; pointer-events: none; }
   #crosshair { left: 50%; top: 50%; width: 0; height: 0; }
   #crosshair i { position: absolute; background: var(--foreground); box-shadow: 0 0 0 1px color-mix(in srgb, var(--background) 70%, transparent); }
@@ -515,8 +516,7 @@ try {
   document.querySelector('.screen .dim').textContent = error.message;
   throw error;
 }
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-renderer.setSize(innerWidth, innerHeight);
+renderer.setSize(innerWidth, innerHeight, false);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -542,7 +542,6 @@ scene.add(sun);
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth, innerHeight);
   resized();
 });
 
@@ -727,7 +726,7 @@ function createMixer(a) {
     chrome: [0,1,.08,.44,.13,.22,0,.14,.01,.1],
     reed: [0,1,.55,.33,.25,.16,.13,.09,.08,.06,.05,.04],
   })) waves[name] = a.createPeriodicWave(new Float32Array(harmonics.length), Float32Array.from(harmonics));
-  return {master, music, effects, combat, weapons, duck, noise, waves, musicLevel:0};
+  return {master, music, effects, combat, weapons, duck, noise, waves, musicLevel:0, slots:[]};
 }
 
 function scoreEcho(a) {
@@ -750,14 +749,12 @@ function scoreEcho(a) {
 // camera space so panning follows the same yaw, pitch and roll as the picture.
 const HEADPHONES = 0, SPEAKERS = 1, ORIGINAL = 2;
 const BINAURAL_LIMIT = 12, SPATIAL_LIMIT = 20;
-const spatialSlots = [];
 const localSound = new THREE.Vector3(), inverseView = new THREE.Quaternion();
 let cueSlot = null;
 
 // One short stereo impulse for the whole arena. Reflections off the deck arrive
 // first, then the side walls and a diffuse tail. No external audio files.
-function arenaRoom(a, destination) {
-  const room = a.createConvolver(), send = a.createGain(), high = a.createBiquadFilter();
+function arenaImpulse(a) {
   const noise = effectStream(0x5ea7);
   const ir = a.createBuffer(2, Math.ceil(a.sampleRate * .46), a.sampleRate);
   for (let channel = 0; channel < 2; channel++) {
@@ -769,8 +766,13 @@ function arenaRoom(a, destination) {
       data[i] += (noise()*2-1) * .012 * Math.exp(-12*(i/a.sampleRate-.045));
     }
   }
+  return ir;
+}
+function arenaRoom(a, destination) {
+  const room = a.createConvolver(), send = a.createGain(), high = a.createBiquadFilter();
   room.normalize = false;
-  room.buffer = ir;
+  mixer.impulse ??= arenaImpulse(a);
+  room.buffer = mixer.impulse;
   high.type = 'highpass';
   high.frequency.value = 230;
   send.gain.value = .28;
@@ -786,9 +788,7 @@ function makeSlot(hrtf) {
   pan.rolloffFactor = 0;
   filter.Q.value = -3;
   filter.connect(level).connect(pan).connect(mixer.combat);
-  mixer.room ??= arenaRoom(a, mixer.combat);
-  level.connect(mixer.room.send);
-  return {filter, level, pan, follow:null, voices:new Set(), position:new THREE.Vector3()};
+  return {filter, level, pan, follow:null, wet:false, voices:new Set(), position:new THREE.Vector3()};
 }
 
 function placeSound(slot, now, start) {
@@ -843,6 +843,7 @@ function placeSound(slot, now, start) {
 function worldSound(effect, x, y, z, follow = null, ...args) {
   if (!audible()) return;
   if (cfg.spatial === ORIGINAL) return effect(...args);
+  const spatialSlots = mixer.slots;
   const limit = warningOwner ? SPATIAL_LIMIT : SPATIAL_LIMIT - 4;
   let slot = spatialSlots.find((s, i) => i < limit && !s.voices.size);
   if (!slot && spatialSlots.length < limit) {
@@ -853,6 +854,11 @@ function worldSound(effect, x, y, z, follow = null, ...args) {
     // Never promote a distant incidental sound to a full-volume center hit.
     if (warningOwner) effect(...args);
     return;
+  }
+  if (!slot.wet) {
+    mixer.room ??= arenaRoom(_audio, mixer.combat);
+    slot.level.connect(mixer.room.send);
+    slot.wet = true;
   }
   slot.position.set(x,y,z);
   slot.follow = follow;
@@ -908,10 +914,10 @@ function updateSpace() {
       warnings.delete(entry);
     }
   }
-  if (!spatialSlots.length) return;
+  if (!mixer?.slots.length) return;
   const now = _audio.currentTime;
   inverseView.copy(camera.quaternion).invert();
-  for (const s of spatialSlots) {
+  for (const s of mixer.slots) {
     if (!s.voices.size) { s.follow = null; continue; }
     if (s.time === now) continue;
     const obj = s.follow;
@@ -953,14 +959,29 @@ function audible() {
   return mixer && !_muted && cfg.volume && cfg.effects && _audio.state !== 'closed';
 }
 
+function stopEffects(now) {
+  stopVoices(fxVoices, now);
+  stopVoices(warnings, now);
+  wallHum(0, 0);
+  nextShot = 0;
+  _sfxAt.clear();
+  // Keep the panners, filters and impulse for this context. Disconnect only
+  // the wet path, whose stored reflections could leak across a quick restart.
+  // Fading dry voices keep their slot until their actual 'ended' event.
+  for (const slot of mixer.slots) {
+    slot.follow = null;
+    if (slot.wet) slot.level.disconnect(mixer.room.send);
+    slot.wet = false;
+  }
+  mixer.room?.output.disconnect();
+  mixer.room = null;
+}
 function stopSceneAudio() {
   if (!mixer) return;
   const now = _audio.currentTime;
-  stopVoices(fxVoices, now);
-  stopVoices(warnings, now);
+  stopEffects(now);
   stopVoices(musicVoices, now);
-  nextBeat = nextShot = 0;
-  _sfxAt.clear();
+  nextBeat = 0;
   mixer.musicLevel = 0;
   mixer.music.gain.setTargetAtTime(0, now, .012);
   for (const bus of [mixer.duck, mixer.combat]) {
@@ -968,24 +989,14 @@ function stopSceneAudio() {
     bus.gain.cancelScheduledValues(now);
     bus.gain.setTargetAtTime(1, now, .009);
   }
-  wallHum(0, 0);
-  // Delay and convolution tails outlive their sources. Detach their returns
-  // so rapidly resuming cannot play audio left over from the previous scene.
   mixer.echo?.output.disconnect();
   mixer.echo = null;
-  mixer.room?.output.disconnect();
-  mixer.room = null;
-  spatialSlots.length = 0;
 }
 function setVolume() {
   if (!mixer) return;
   const now = _audio.currentTime;
   if (_muted || !cfg.volume) stopSceneAudio();
-  else if (!cfg.effects) {
-    stopVoices(fxVoices, now);
-    stopVoices(warnings, now);
-    wallHum(0, 0);
-  }
+  else if (!cfg.effects) stopEffects(now);
   mixer.master.gain.setTargetAtTime(_muted ? 0 : cfg.volume, now, .009);
   mixer.effects.gain.setTargetAtTime(cfg.effects, now, .009);
   mixer.weapons.gain.setTargetAtTime(cfg.weapons, now, .009);
@@ -1517,6 +1528,7 @@ const quakes = [];        // shockwave rings rolling across the floor
 let stormSpin, bolt, breech, spinRate = 0;
 const coolingRings = [], panels = {};
 const instancePose = new THREE.Matrix4();
+const shellBatches = [], shellFrustum = new THREE.Frustum(), shellBounds = new THREE.Sphere();
 let boltCores, boltHalos, bloomPass, floorMaterial, repaintDistrict;
 let lastActivity = performance.now();
 function wakeDisplay() {
@@ -1526,8 +1538,9 @@ function wakeDisplay() {
 for (const event of ['keydown', 'pointerdown', 'pointermove', 'wheel', 'focus']) {
   window.addEventListener(event, wakeDisplay, { passive: true });
 }
-let particles, pPos, pCol, pBase, pVel, pLife, pMax, pNext = 0, pAliveT = 0;   // pAliveT: no spark outlives it
+let particles, pPos, pBase, pVel, pLife, pMax, pNext = 0, pCount = 0;
 const P_MAX = 1600;
+const liveSparks = new Uint32Array(Math.ceil(P_MAX / 32));
 let novaRing, novaShell, novaT = 0, novaX = 0, novaZ = 0;
 let radar, rctx, ui = {};
 const _v = new THREE.Vector3(), _tmp = { x: 0, z: 0 };
@@ -1977,6 +1990,15 @@ function build() {
     ringMats[type] = new THREE.MeshBasicMaterial({ color: DARK ? hot(def.color, 2.5) : mix(def.color, '#000000', 0.15) });
     const shell = enemyShell(type, def);
     pools[type] = [];
+    if (def.pool > 1) {
+      const batch = new THREE.InstancedMesh(shell.geometry, shell.material, def.pool);
+      batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      batch.frustumCulled = false; // cull each instance before packing
+      batch.count = 1; // one shader warmup draw
+      shell.geometry.computeBoundingSphere();
+      shellBatches.push({batch, pool:pools[type]});
+      scene.add(batch);
+    }
     for (let i = 0; i < def.pool; i++) pools[type].push(makeEnemy(type, def, edgeMats[type], ringMats[type], shell));
   }
 
@@ -2087,12 +2109,13 @@ function build() {
   scene.add(cache.group);
 
   // Particles: one Points cloud for every spark, burst and trail.
-  pPos = new Float32Array(P_MAX * 3); pCol = new Float32Array(P_MAX * 3); pBase = new Float32Array(P_MAX * 3);
+  pPos = new Float32Array(P_MAX * 3); pBase = new Float32Array(P_MAX * 3);
   pVel = new Float32Array(P_MAX * 3); pLife = new Float32Array(P_MAX); pMax = new Float32Array(P_MAX).fill(1);
-  for (let i = 0; i < P_MAX; i++) pPos[i * 3 + 1] = -100;
   const pg = new THREE.BufferGeometry();
-  pg.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
-  pg.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
+  for (const name of ['position','color']) {
+    pg.setAttribute(name, new THREE.BufferAttribute(new Float32Array(P_MAX * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  }
+  pg.setDrawRange(0, 1);
   particles = new THREE.Points(pg, new THREE.PointsMaterial({ size: 7, sizeAttenuation: false, map: dot, vertexColors: true, transparent: true, depthWrite: false, blending: DARK ? THREE.AdditiveBlending : THREE.NormalBlending }));
   particles.frustumCulled = false;
   scene.add(particles);
@@ -2241,7 +2264,7 @@ function build() {
     gunPass.clear = false;
     gunPass.clearDepth = true;
     composer.addPass(gunPass);
-    bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.7, 0.45, 0.72);
+    bloomPass = new ArenaBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.7, 0.45, 0.72);
     composer.addPass(bloomPass);
     const output = new OutputPass();
     optimizeBloom(bloomPass, output);
@@ -2328,12 +2351,20 @@ function build() {
     if (m && m.transparent && m.side === THREE.DoubleSide && (m.blending === THREE.AdditiveBlending || ['RingGeometry', 'PlaneGeometry'].includes(o.geometry?.type))) m.forceSinglePass = true;
   });
 
-  // Compile every shader now: everything pooled is shown for one render at load, so the first
-  // crawler, Warden or weapon drop never stalls a frame while its shaders and shadows build.
+  // Compile all materials but draw just one example from each identical pool.
+  // Keep the separate lasers, tails and beams of that example in the warmup.
+  resized();
   const hidden = [];
   for (const root of [scene, gunScene]) root.traverse(o => { if (!o.visible) { hidden.push(o); o.visible = true; } });
   renderer.compile(scene, camera);
   renderer.compile(gunScene, camera);
+  for (const pool of [...Object.values(pools), markers, tracers, pickups, weaponDrops, ammoDrops]) {
+    for (let i = 1; i < pool.length; i++) {
+      const o = pool[i];
+      (o.group ?? o.mesh).visible = false;
+      if (o.extra) for (const part of o.extra) part.visible = false;
+    }
+  }
   renderer.render(scene, camera);
   renderer.render(gunScene, camera);
   // The bloom pipeline draws into an off-screen target, whose shaders differ from the screen's:
@@ -2552,7 +2583,7 @@ function makeEnemy(type, def, edgeMat, ringMat, shell) {
   const body = new THREE.MeshStandardMaterial({ color: tint(def.color), emissive: col(def.color), emissiveIntensity: def.glow * (DARK ? 1 : 0.35), roughness: 0.35, metalness: 0.25, flatShading: true });
   // Every enemy carries every field from birth, in one order and one type each, so all of them share
   // one hidden class: property reads stay fast, and number fields are updated in place, not reallocated.
-  const e = { type, def, group: g, body, active: false, audioGeneration: 0, parts: {}, extra: [], base: def.glow * (DARK ? 1 : 0.35),
+  const e = { type, def, group: g, body, active: false, audioGeneration: 0, windup: null, parts: {}, extra: [], base: def.glow * (DARK ? 1 : 0.35),
     eyeMat: null, laser: null, laserMat: null, shieldMat: null, beam: null, beamFloor: null, beamMat: null, floorMat: null,
     segs: null, tail: null, cages: null, spin: 0, trail: null, trailN: 0, trailHead: 0,
     x: 0.5, z: 0.5, y: 0.5, vx: 0.5, vz: 0.5, hp: 0.5, maxHp: 0.5, t: 0.5, phase: 0.5, flash: 0.5, cool: 0.5, stun: 0.5, pop: 0.5, side: 1, sideT: 0.5,
@@ -2671,7 +2702,7 @@ function makeEnemy(type, def, edgeMat, ringMat, shell) {
   // Follow the moving part, including its local rotation and scale.
   const mount = type === 'crawler' || type === 'turret' ? e.parts.head :
     type === 'charger' ? e.parts.body : type === 'thumperBoss' ? g.children[0] : g;
-  e.parts.shell = shell.clone();
+  e.parts.shell = def.pool > 1 ? new THREE.Object3D() : shell;
   mount.add(e.parts.shell);
   g.visible = false;
   scene.add(g);
@@ -2834,6 +2865,7 @@ function drawRelays() {
 }
 
 function buildArena(layout) {
+  shadowCached = false;
   const blocks = layout.blocks();
   boxes = walls.slice();
   // Alternate low vaults and tall windbreaks around the perimeter. Leave
@@ -2950,19 +2982,24 @@ function lineOfSight(x1, y1, z1, x2, y2, z2) {
 // Keep the DOM at full resolution. Change only the 3D buffer, in coarse steps:
 // resizing targets costs a frame, so a single hitch should never trigger it.
 const renderScales = [1, .85, .75, .65];
+// EffectComposer is kept at pixel ratio 1 and sized in drawing-buffer pixels.
+// Scale bloom inside its resize hook so it never allocates full-size targets first.
+class ArenaBloomPass extends UnrealBloomPass {
+  setSize(w, h) { super.setSize(w * .6, h * .6); }
+}
+let bufferWidth = 0, bufferHeight = 0, bufferRatio = 0;
 let scaleIndex = 0, sampleTime = 0, sampleFrames = 0, fastWindows = 0;
 let recoveryWindows = 4, testingRaise = false;
 
 function sizeBuffers() {
   const ratio = Math.min(devicePixelRatio, 2) * renderScales[scaleIndex];
+  if (bufferWidth === innerWidth && bufferHeight === innerHeight && bufferRatio === ratio) return;
+  bufferWidth = innerWidth;
+  bufferHeight = innerHeight;
+  bufferRatio = ratio;
   releaseScreenCopy();
-  if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
-  if (composer) {
-    composer.setPixelRatio(ratio);
-    composer.setSize(innerWidth, innerHeight);
-    // Bloom is blurred anyway. Keep its intermediate textures smaller.
-    bloomPass.setSize(innerWidth * ratio * .6, innerHeight * ratio * .6);
-  }
+  renderer.setDrawingBufferSize(innerWidth, innerHeight, ratio);
+  composer?.setSize(innerWidth * ratio, innerHeight * ratio);
 }
 
 function resized() {
@@ -3067,9 +3104,10 @@ function clearWorld() {
   surge = 0;
   for (const r of relays) r.cool = r.pulse = 0;
   for (const p of popups) { p.active = false; p.el.style.display = 'none'; }
-  pAliveT = pNext = 0;
-  pLife.fill(0);
-  for (let i = 1; i < pPos.length; i += 3) pPos[i] = -100;
+  pCount = pNext = 0;
+  liveSparks.fill(0);
+  particles.geometry.setDrawRange(0, 0);
+  particles.visible = false;
   novaT = 0;
   novaRing.visible = novaShell.visible = false;
   for (const t of tracers) { t.life = 0; t.mesh.visible = false; }
@@ -3986,8 +4024,56 @@ function fireBullet(x, y, z, dx, dy, dz, speed, dmg, size = 1) {
   Object.assign(b, { active: true, x, y, z, lx: x, ly: y, lz: z, vx: dx / l * speed, vy: dy / l * speed, vz: dz / l * speed, life: 6, dmg, r: 0.28 * size, whiz: 99 });
 }
 
+// A cell spans the largest possible separation distance. Each axis stores
+// membership in the current and adjacent cells, in enemy array order. The
+// intersection is a conservative 3x3 neighborhood, including across borders.
+const enemyTypes = Object.values(TYPES);
+const cellWidth = Math.ceil(2 * Math.max(...enemyTypes.map(d => d.r)) + .2);
+const cellCount = Math.ceil(2 * HALF / cellWidth);
+const cellWords = Math.ceil(enemyTypes.reduce((n,d) => n + d.pool, 0) / 32);
+const nearbyX = new Uint32Array((cellCount + 2) * cellWords), nearbyZ = new Uint32Array(nearbyX.length);
+function cellOffset(position) {
+  return (1 + clamp(Math.floor((position + HALF) / cellWidth), 0, cellCount - 1)) * cellWords;
+}
+function indexEnemy(e, i) {
+  const bit = 1 << (i & 31), word = i >>> 5;
+  const x = cellOffset(e.x) + word, z = cellOffset(e.z) + word;
+  nearbyX[x-cellWords] |= bit; nearbyX[x] |= bit; nearbyX[x+cellWords] |= bit;
+  nearbyZ[z-cellWords] |= bit; nearbyZ[z] |= bit; nearbyZ[z+cellWords] |= bit;
+}
+function separatePair(e, o) {
+  if (o === e || o.def.boss) return false;
+  const sx = e.x - o.x, sz = e.z - o.z, need = e.def.r + o.def.r + .2, d2 = sx*sx + sz*sz;
+  if (d2 >= need*need || d2 <= 1e-6) return false;
+  const d = Math.sqrt(d2), k = (need - d) / d * .5;
+  e.x += sx*k; e.z += sz*k;
+  return true;
+}
+function separateNearby(e) {
+  let x = cellOffset(e.x), z = cellOffset(e.z);
+  for (let w = 0; w * 32 < enemies.length; w++) {
+    let bits = nearbyX[x+w] & nearbyZ[z+w];
+    while (bits) {
+      const bit = 31 - Math.clz32(bits & -bits);
+      bits &= bits - 1;
+      if (!separatePair(e, enemies[w*32 + bit])) continue;
+      // A push can move us into another cell. Retest only later indices,
+      // just as the full ordered loop would, even for a chain of contacts.
+      x = cellOffset(e.x); z = cellOffset(e.z);
+      bits = nearbyX[x+w] & nearbyZ[z+w] & (-2 << bit);
+    }
+  }
+}
+
 function updateEnemies(dt) {
+  if (!enemies.length) return;
   const n = sector, rate = Math.min(1.8, 1 + 0.05 * (n - 1)) * DF.rate, shotSpeed = Math.min(1.35, 1 + 0.02 * (n - 1)) * DF.shot;
+  // For the smallest waves a direct scan costs less than building the index.
+  const crowded = enemies.length >= 6;
+  if (crowded) {
+    nearbyX.fill(0); nearbyZ.fill(0);
+    for (let i = 0; i < enemies.length; i++) indexEnemy(enemies[i], i);
+  }
   for (let i = enemies.length - 1; i >= 0; i--) {
     const e = enemies[i];
     if (!e || !e.active) continue;
@@ -4008,11 +4094,9 @@ function updateEnemies(dt) {
       if (e.stun <= 0) resumeWarning(e);
     } else AI[e.type](e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz);
     // Keep apart from each other.
-    if (e.type !== 'turret') for (let j = 0; j < enemies.length; j++) {
-      const o = enemies[j];
-      if (o === e || o.def.boss) continue;
-      const sx = e.x - o.x, sz = e.z - o.z, need = e.def.r + o.def.r + 0.2, d2 = sx * sx + sz * sz;
-      if (d2 < need * need && d2 > 1e-6) { const d = Math.sqrt(d2), k = (need - d) / d * 0.5; e.x += sx * k; e.z += sz * k; }
+    if (e.type !== 'turret') {
+      if (crowded) separateNearby(e);
+      else for (let j = 0; j < enemies.length; j++) separatePair(e, enemies[j]);
     }
     const hunt = scavenging && !e.def.boss ? 1.3 : 1;      // they press harder on an empty gun
     _tmp.x = e.x + e.vx * dt * hunt; _tmp.z = e.z + e.vz * dt * hunt;
@@ -4025,6 +4109,9 @@ function updateEnemies(dt) {
     // Never inside the player: the camera would be inside it too.
     const ox = e.x - px, oz = e.z - pz, od = hyp(ox, oz), keep = e.def.r + PLAYER_R + 0.15;
     if (e.type !== 'boss' && e.type !== 'turret' && od < keep && od > 1e-4) { e.x = px + ox / od * keep; e.z = pz + oz / od * keep; }
+    // Earlier indices must see this enemy's final position. Old membership
+    // can only add harmless candidates until the next step rebuilds the grid.
+    if (crowded) indexEnemy(e, i);
     e.y = e.type === 'drone' ? 1.6 + Math.sin(e.t * 3 + e.phase) * 0.25 : e.type === 'boss' ? 3.4 + Math.sin(e.t) * 0.3 : 0;
     if (e.type === 'crawler') updateTrail(e);
 
@@ -4749,7 +4836,9 @@ function burst(x, y, z, color, count, speed, life = 0.6, gravity = 9) {
     pVel[k * 3] = Math.cos(a) * r * v; pVel[k * 3 + 1] = Math.abs(u) * v * 0.8 + speed * 0.2; pVel[k * 3 + 2] = Math.sin(a) * r * v;
     pBase[k * 3] = c.r; pBase[k * 3 + 1] = c.g; pBase[k * 3 + 2] = c.b;
     pLife[k] = pMax[k] = life * (0.6 + visualRandom() * 0.6);
-    if (pLife[k] > pAliveT) pAliveT = pLife[k];
+    const word = k >>> 5, bit = 1 << (k & 31);
+    if (!(liveSparks[word] & bit)) pCount++;
+    liveSparks[word] |= bit;
     pVel[k * 3 + 1] -= gravity === 0 ? pVel[k * 3 + 1] : 0;
   }
 }
@@ -4801,7 +4890,7 @@ function drawEnemies(live, alpha) {
       g.rotation.y = dir;
       const wind = e.mode === 'windup' ? e.modeT / 0.75 : 0;
       e.body.emissiveIntensity += (wind * 1.4 + (e.mode === 'dash' ? 0.8 : 0)) * (DARK ? 1 : 1.5);
-      p.body.position.x = p.edges.position.x = wind ? (visualRandom() - 0.5) * 0.15 * wind : 0;
+      if (live || !wind) p.body.position.x = p.edges.position.x = wind ? (visualRandom() - 0.5) * 0.15 * wind : 0;
       p.body.rotation.z += live * (e.mode === 'dash' ? 20 : 2);
       p.edges.rotation.z = p.body.rotation.z;
       g.scale.multiplyScalar(e.mode === 'recover' ? 0.9 : 1);
@@ -4912,26 +5001,37 @@ function drawEnemies(live, alpha) {
 }
 
 function stepParticles(live) {
-  // Particles: skipped entirely, buffers and all, once every spark has died.
-  if (live > 0 && pAliveT > 0) {
-    pAliveT -= live;
-    const bg = BG;
-    for (let k = 0; k < P_MAX; k++) {
-      if (pLife[k] <= 0) continue;
+  if (!live || !pCount) return;
+  // Keep ring overwrite order and light-theme alpha blending intact. Walk
+  // occupied slots in ascending order and pack only survivors for the GPU.
+  const {position, color} = particles.geometry.attributes;
+  let n = 0;
+  for (let word = 0; word < liveSparks.length; word++) {
+    for (let bits = liveSparks[word]; bits; bits &= bits - 1) {
+      const bit = bits & -bits;
+      const k = word * 32 + 31 - Math.clz32(bit);
       pLife[k] -= live;
-      if (pLife[k] <= 0) { pPos[k * 3 + 1] = -100; continue; }
+      if (pLife[k] <= 0) { liveSparks[word] &= ~bit; continue; }
       pVel[k * 3 + 1] -= 9 * live;
       pPos[k * 3] += pVel[k * 3] * live; pPos[k * 3 + 1] += pVel[k * 3 + 1] * live; pPos[k * 3 + 2] += pVel[k * 3 + 2] * live;
       if (pPos[k * 3 + 1] < 0.05) { pPos[k * 3 + 1] = 0.05; pVel[k * 3 + 1] *= -0.4; pVel[k * 3] *= 0.7; pVel[k * 3 + 2] *= 0.7; }
       const f = pLife[k] / pMax[k];
-      pCol[k * 3] = pBase[k * 3] * f + bg.r * (1 - f);
-      pCol[k * 3 + 1] = pBase[k * 3 + 1] * f + bg.g * (1 - f);
-      pCol[k * 3 + 2] = pBase[k * 3 + 2] * f + bg.b * (1 - f);
+      position.setXYZ(n, pPos[k*3], pPos[k*3+1], pPos[k*3+2]);
+      color.setXYZ(n, pBase[k*3]*f + BG.r*(1-f), pBase[k*3+1]*f + BG.g*(1-f), pBase[k*3+2]*f + BG.b*(1-f));
+      n++;
     }
-    particles.geometry.attributes.position.needsUpdate = true;
-    particles.geometry.attributes.color.needsUpdate = true;
   }
-
+  pCount = n;
+  particles.geometry.setDrawRange(0, n);
+  if (n) {
+    uploadPrefix(position, n);
+    uploadPrefix(color, n);
+  }
+}
+function uploadPrefix(attribute, count) {
+  attribute.clearUpdateRanges();
+  attribute.addUpdateRange(0, count * attribute.itemSize);
+  attribute.needsUpdate = true;
 }
 
 // Fit the 16:9 reference frustum without cropping either axis. Three.js
@@ -5052,7 +5152,7 @@ function draw(dt, alpha = 1) {
     boltCores.setMatrixAt(count++, instancePose);
   }
   boltCores.count = boltHalos.count = count;
-  if (count) boltCores.instanceMatrix.needsUpdate = true;
+  if (count) uploadPrefix(boltCores.instanceMatrix, count);
 
   for (const p of pickups) {
     if (!p.active) continue;
@@ -5094,7 +5194,7 @@ function draw(dt, alpha = 1) {
 
   drawLaserWalls(alpha, live);
   stepParticles(live);
-  particles.visible = pAliveT > 0;
+  particles.visible = pCount > 0;
 
   // Nova.
   if (novaT > 0) {
@@ -5554,7 +5654,7 @@ function changeSetting(i, dir) {
   else if (d.options) cfg[d.id] = (cfg[d.id] + dir + d.options.length) % d.options.length;
   else cfg[d.id] = clamp(Math.round((cfg[d.id] + dir * d.step) / d.step) * d.step, d.min, d.max);
   if (d.id === 'spatial') {
-    spatialSlots.forEach((slot,i) => {
+    mixer?.slots.forEach((slot,i) => {
       slot.pan.panningModel = cfg.spatial === HEADPHONES && i < BINAURAL_LIMIT ? 'HRTF' : 'equalpower';
     });
   }
@@ -5801,8 +5901,43 @@ function optimizeBloom(bloom, output) {
   }
 }
 
+// Pack the same CPU-computed model-view matrices as individual meshes. A
+// world-space instance would round twice when the GPU applies the view matrix.
+function packShells() {
+  if (!enemies.length) {
+    for (const {batch} of shellBatches) { batch.visible = false; batch.count = 0; }
+    return;
+  }
+  camera.updateMatrixWorld(); // include the final frame's camera shake
+  shellFrustum.setFromProjectionMatrix(instancePose.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  for (const {batch, pool} of shellBatches) {
+    let count = 0;
+    for (const e of pool) {
+      if (!e.active) continue;
+      const world = e.parts.shell.matrixWorld;
+      shellBounds.copy(batch.geometry.boundingSphere).applyMatrix4(world);
+      if (!shellFrustum.intersectsSphere(shellBounds)) continue;
+      batch.setMatrixAt(count++, instancePose.multiplyMatrices(camera.matrixWorldInverse, world));
+    }
+    batch.count = count;
+    batch.visible = count > 0;
+    if (!count) continue;
+    // Instances are already in view space, so the batch's model-view is identity.
+    batch.matrixWorld.copy(camera.matrixWorld);
+    uploadPrefix(batch.instanceMatrix, count);
+  }
+}
+
+let shadowCached = false;
+renderer.domElement.addEventListener('webglcontextrestored', () => { shadowCached = false; });
 function render() {
   for (const branch of scene.children) if (branch.visible) branch.updateMatrixWorld();
+  packShells();
+  // Refresh once after entering a frozen screen. The camera and background
+  // keep moving, but neither appears in the directional light's shadow map.
+  const still = state === 'title' || state === 'paused' || state === 'help' || (state === 'playing' && phase === 'upgrade');
+  renderer.shadowMap.autoUpdate = !still || !shadowCached;
+  shadowCached = still;
   if (composer && cfg.bloom) { composer.render(); return; }
   renderer.autoClear = true;
   renderer.render(scene, camera);
@@ -5928,7 +6063,6 @@ function frame() {
 }
 
 build();
-resized();
 reset();
 const clips = await effectsReady;
 renderer.setAnimationLoop(frame);
