@@ -1,4 +1,4 @@
-# Breach v1.0.1
+# Breach v1.1.0
 
 A neon arena first-person shooter for [Omarchy](https://omarchy.org)'s Game Vibes. Fight sector after sector of a hostile grid, pick an upgrade after each one, and topple a boss every fifth sector: a Warden and the Thumper by turns. It runs endlessly: your score and the furthest sector you reach are saved, along with your best runs, and a run in progress is saved at the start of every sector so you can pick it up later.
 
@@ -49,8 +49,10 @@ Breach then appears in Game Vibes in the app launcher (Super + Space).
 - **Weapon mods.** Enemies sometimes drop Scatter (a shotgun that loads shell by shell), a Railgun, or Storm (a rapid-fire minigun). A mod lasts until the sector ends, and each has its own crosshair and recoil.
 - **Ammo.** Ammo is limited, and enemies drop more when you run low. When you're completely out, a last-chance reload appears. Miss it, and you have to reach an ammo cache somewhere in the arena while enemies hunt you.
 - **Saved runs.** The run is saved at the start of each sector you reach: sector, score, health, upgrades, ammo and difficulty. Leave or reload mid-run and the title screen offers to resume it (Space) at the start of that sector, or to start fresh (N). Dying ends the run and clears the save.
-- **Afterglow.** The game synthesizes its stereo soundtrack and effects in real time with Web Audio. The score builds as the arena fills, with a high arpeggio for the Warden and a low, syncopated pulse for the Thumper. Important warnings briefly lower the music. Set Music volume to zero to hear effects alone.
-- **Spatial audio.** Press `?` on the title or pause screen to change the saved mode. Headphones (default) uses binaural HRTF positioning for ordinary stereo headphones. Speakers uses stereo panning. Off restores the original stereo mix. Both spatial modes follow your view, soften sounds behind cover and add distance, Doppler shifts and short arena reflections. Music, menu sounds and urgent jump cues stay independent of your view. The game outputs stereo and needs no surround driver.
+- **Sound effects.** Breach layers 43 clips generated with OpenAI Sound, from boot strikes and magazine catches to railgun blasts and the Warden’s electrical wall. The clips are embedded in the game as one Opus recording and decoded once at startup. No downloads or sound service are needed to play.
+- **Audio settings.** Press `?` on the title or pause screen and select Audio. Lower Weapon volume to soften your gunfire and reloads while keeping enemies and warnings audible. Adjust Effects volume for all effects, including weapons and menus. Master volume controls the entire mix. Press `M` to mute or unmute without losing those settings.
+- **Afterglow.** Web Audio plays the adaptive score live. The score builds as the arena fills, with a high arpeggio for the Warden and a low, syncopated pulse for the Thumper. Jump warnings and sniper locks briefly lower both music and combat sounds. Set Music volume to zero to hear effects alone.
+- **Spatial audio.** Headphones (default) uses binaural HRTF positioning for ordinary stereo headphones. Speakers uses stereo panning. Both follow your view, soften sounds behind cover and add distance, Doppler shifts and short arena reflections. Off disables world positioning and reflections. Music, menu sounds and urgent jump cues stay independent of your view. The game outputs stereo and needs no surround driver.
 - **Settings.** Press `?` and click a tab or use Tab and Shift+Tab to switch between Gameplay, Display, Audio and Controls. Use ↑ ↓ to select a setting and ← → to change it. Changes save automatically.
 - **FOV scaling.** Auto (default) uses your Field of view setting as the vertical angle at 16:9. Wider windows reveal more on the sides. Taller windows expand the vertical view to preserve horizontal coverage. Above 120° of vertical view, the correction tapers toward 135° to limit edge distortion, so very narrow windows may still show less on the sides. Aiming and dashing keep their zoom ratios. Choose Fixed vertical under Display to use the original camera behavior.
 - **Motion blur.** Under Display, choose Off, Low (default), Medium or High. Mouse and keyboard turns blur the arena in the direction of motion. The weapon and HUD stay sharp, and aiming down sights reduces the effect. Reduced motion disables it. With bloom on, the game applies blur in the existing output shader. With bloom off, turns require an extra framebuffer copy and draw. Choose Off to avoid that cost.
@@ -73,4 +75,6 @@ NODE_PATH="$deps/node_modules" node tests/game.cjs
 Set `CHROME` and `THREE_JS` to override the executable and renderer paths.
 CI verifies the renderer checksum and runs the game in ultrawide and portrait
 windows. It exercises keyboard controls, long frames, pause, restart and saved
-scores. Game versions use major.minor.patch in the page metadata.
+scores. Audio checks decode every clip, render stereo output and exercise
+volume controls, warning cancellation, crowded fights and pause cleanup.
+Game versions use major.minor.patch in the page metadata.

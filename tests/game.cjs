@@ -96,6 +96,47 @@ function harness() {
     verify(checkpoint.diff === mode && runDiff === mode, 'next sector retains mode');
   };
   window.checkAudio = async () => {
+    for (const [name, [, ms]] of Object.entries(cuts)) {
+      const clip = clips[name];
+      check(clip && clip.length === ms * 48, 'decoded length of ' + name);
+      const pcm = clip.getChannelData(0);
+      check(pcm.some(v => Math.abs(v) > .08) && pcm.every(Number.isFinite), 'usable samples in ' + name);
+    }
+    // Render real browser output. A connected but silent graph, inverted pan
+    // or a broken fader can otherwise pass all the source-count checks.
+    const renderMix = async play => {
+      _audio = new OfflineAudioContext(2, 48000, 48000);
+      mixer = createMixer(_audio);
+      play();
+      const output = await _audio.startRendering();
+      const levels = [0,1].map(channel => {
+        const samples = output.getChannelData(channel);
+        check(samples.every(s => Number.isFinite(s) && Math.abs(s) < 1), 'finite output with headroom');
+        return Math.sqrt(samples.reduce((sum, s) => sum + s*s, 0) / samples.length);
+      });
+      stopSceneAudio();
+      _audio = mixer = null;
+      return levels;
+    };
+    const [left, right] = await renderMix(() => playClip('rifle', .5, {pan:.8}));
+    check(right > .01 && right > left * 3, 'stereo placement in rendered mix');
+    cfg.spatial = SPEAKERS;
+    camera.position.set(0, 8, 0);
+    camera.rotation.set(0, 0, 0);
+    const shot = () => worldSound(SFX.sniperFire, 4, 8, 0);
+    const [farEar, nearEar] = await renderMix(shot);
+    boxes.push({minX:1, maxX:2, minZ:-1, maxZ:1, h:10});
+    const [, covered] = await renderMix(shot);
+    boxes.pop();
+    check(nearEar > farEar * 2 && covered > 0 && covered < nearEar * .8, 'world direction and cover');
+    cfg.spatial = HEADPHONES;
+    const [a,b] = await renderMix(() => { SFX.jumpNow(); SFX.sniperLock(); });
+    check(a > .01 && Math.abs(a-b) < 1e-6, 'urgent signals stay centered');
+    cfg.weapons = 0;
+    const [quiet] = await renderMix(() => { SFX.rifle(); SFX.scatter(); SFX.rail(); SFX.storm(); });
+    check(!quiet, 'independent weapon fader');
+    cfg.weapons = 1;
+    await renderMix(() => { SFX.rail(); SFX.hurt(); SFX.nova(); SFX.jumpNow(); SFX.kill(true); });
     _unlockSound();
     await _audio.resume();
     startRound();
@@ -103,15 +144,15 @@ function harness() {
     const ended = sources => Promise.all(sources.map(src => new Promise(resolve =>
       src.addEventListener('ended', resolve, {once:true}))));
     wallHum(.8, .5);
-    const wallDone = ended(wallTone.sources);
+    const wallDone = ended([wallTone.src]);
     updateMusic();
     check(musicVoices.size && mixer.musicLevel, 'music starts');
-    voice('sine', 440, 440, 1, .1, {at:2});
+    playClip('insert', .1, {at:2});
     const delayed = ended([[...fxVoices].at(-1).src]);
     window.dispatchEvent(new Event('blur'));
     check(state === 'paused' && !wallTone && !mixer.musicLevel && !musicVoices.size, 'pause without a draw');
     check(!deployment && !document.body.classList.contains('deploying'), 'blur cancels deployment');
-    check(fxVoices.size === 2, 'pause motif survives cleanup');
+    check(fxVoices.size === 2, 'pause cue survives cleanup');
     await Promise.race([Promise.all([wallDone, delayed]), wait(1000).then(() => check(false, 'sources still running'))]);
     show('playing');
     updateMusic();
@@ -119,9 +160,9 @@ function harness() {
     updateMusic();
     check(!musicVoices.size && fxVoices.size, 'music off preserves effects');
     cfg.music = 1;
-    for (const mode of [HEADPHONES, ORIGINAL]) {
+    for (const mode of [HEADPHONES, SPEAKERS, ORIGINAL]) {
       cfg.spatial = mode;
-      const enemy = {active:true, audioGeneration:1, mode:'aim', x:0, z:3, def:{y0:0,y1:3}};
+      const enemy = {active:true, audioGeneration:1, mode:'aim', modeT:0, x:0, z:3, def:{y0:0,y1:3}};
       attackWarning(enemy, SFX.sniperAim, 1.15);
       updateSpace();
       check(warnings.size === 1, 'active sniper warning');
@@ -130,10 +171,43 @@ function harness() {
       check(!warnings.size, 'lost sight cancels aim');
       attackWarning(enemy, SFX.thumpCharge, false, 1);
       check(warnings.size === 2, 'layered warning');
+      const charge = [...warnings];
+      check(charge.every(v => v.slot === charge[0].slot) && !!charge[0].slot === (mode !== ORIGINAL),
+        'layers share a spatial path only in directional modes');
+      const stopped = ended(charge.map(v => v.src));
       enemy.audioGeneration++;
       updateSpace();
       check(!warnings.size, 'recycled enemy loses its warning');
+      await Promise.race([stopped, wait(500).then(() => check(false, 'canceled charge still playing'))]);
+      check(!charge[0].slot?.voices.size, 'early stop frees its spatial path');
+      attackWarning(enemy, SFX.chargerWind);
+      enemy.stun = .5;
+      updateSpace();
+      check(!warnings.size, 'stun cancels a windup even before a mode change');
+      enemy.stun = 0;
+      enemy.modeT = .48;
+      resumeWarning(enemy);
+      check(warnings.size === 1 && [...warnings][0].owner.elapsed === .48, 'resume from elapsed attack time');
+      stopSceneAudio();
     }
+    cfg.spatial = HEADPHONES;
+    for (let i = 0; i < SPATIAL_LIMIT * 2; i++) worldSound(SFX.quakeRoll, 4, 1, -5);
+    check(fxVoices.size < SPATIAL_LIMIT && [...fxVoices].every(v => v.slot), 'world saturation reserves warning paths');
+    const sniper = {active:true, audioGeneration:1, mode:'aim', x:3, z:4, def:{y0:0,y1:3}};
+    attackWarning(sniper, SFX.sniperAim, 1.15);
+    check([...warnings][0].slot, 'sniper remains directional under load');
+    SFX.jumpNow();
+    for (let i = 0; i < FX_LIMIT * 2; i++) SFX.wallHit();
+    check(fxVoices.size === FX_LIMIT && [...fxVoices].some(v => v.src.buffer === clips.lock),
+      'bounded combat mix preserves jump warning');
+    musicStep = 0;
+    cfg.effects = 0;
+    setVolume();
+    updateMusic();
+    SFX.dash();
+    check(!fxVoices.size && !warnings.size && musicVoices.size, 'effects off preserves score');
+    cfg.effects = 1;
+    setVolume();
     SFX.die();
     const previous = [...fxVoices];
     startRound();
@@ -466,6 +540,8 @@ function harness() {
       check(SETTINGS[setSel].id === 'volume', 'audio settings');
       key('ArrowUp');
       check(SETTINGS[setSel].id === 'spatial', 'keyboard stays in section');
+      check(cfg.effects === 1 && cfg.weapons === (stage === 'round' ? 1 : .9), 'saved weapon volume');
+      changeSetting(SETTINGS.findIndex(d => d.id === 'weapons'), stage === 'round' ? -1 : 1);
       $('help-tabs').lastElementChild.click();
       check(!$('controls').hidden && $('options').hidden, 'controls page');
       key('Tab');
@@ -676,23 +752,27 @@ function harness() {
       const url = pathToFileURL(file).href + '#palette=' + encodeURIComponent(JSON.stringify(palette));
       const run = stage => page.evaluate(stage => window.runChecks(stage), stage);
       await page.goto(url);
+      // Module evaluation waits for the embedded sound bank to decode.
+      const ready = () => page.waitForFunction(() => typeof window.runChecks === 'function');
+      const reload = async () => { await page.reload(); await ready(); };
+      await ready();
       if (!light) {
         await page.evaluate(() => window.checkAudio());
-        await page.reload();
+        await reload();
       }
       console.log(await run('round'));
-      await page.reload();
+      await reload();
       await run('reload');
-      await page.reload();
+      await reload();
       await run('checkpoint');
-      await page.reload();
+      await reload();
       await run('restore');
       if (!light) {
         await page.evaluate(() => localStorage.clear());
         for (const mode of [0,1,2]) {
-          await page.reload();
+          await reload();
           await page.evaluate(m => window.checkDifficulty(m,false), mode);
-          await page.reload();
+          await reload();
           await page.evaluate(m => window.checkDifficulty(m,true), mode);
         }
       }
