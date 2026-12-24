@@ -44,8 +44,7 @@ function harness() {
     check(average > 90 && average < 215, 'light arena floor avoids whiteout');
   }
   function tick(seconds = 1 / 60) {
-    _clock.getDelta = () => seconds;
-    frame();
+    advanceFrame(seconds);
   }
   function key(code, key = code) {
     window.dispatchEvent(new KeyboardEvent('keydown', { code, key }));
@@ -272,6 +271,29 @@ function harness() {
     check(!fxVoices.size, 'finished voices released');
     localStorage.clear();
   };
+  window.checkRecovery = async () => {
+    const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_lose_context');
+    if (!ext) return;
+    if (state !== 'playing') startRound();
+    finishDeployment();
+    tick();
+    const once = name => new Promise(resolve => renderer.domElement.addEventListener(name, resolve, {once:true}));
+    const lost = once('webglcontextlost');
+    ext.loseContext();
+    await lost;
+    const at = runTime;
+    key('Escape');
+    check(graphicsLost && state === 'paused' && runTime === at, 'context loss freezes play');
+    await new Promise(resolve => setTimeout(resolve, 50)); // Restore after the loss handler has returned.
+    const restored = once('webglcontextrestored');
+    ext.restoreContext();
+    await restored;
+    tick();
+    check(!graphicsLost && state === 'paused' && shadowCached, 'repaint after context restore');
+    key('Escape');
+    tick();
+    check(state === 'playing' && runTime > at && gl.getError() === gl.NO_ERROR, 'resume restored game');
+  };
   function checkPerformance() {
     startSector(12);
     // Overwrite a full ring across the signed bit boundary. When the old
@@ -307,6 +329,15 @@ function harness() {
       }
     }
     startSector(1);
+    draw(STEP,1); render();
+    draw(STEP,1); render();
+    check(!renderer.shadowMap.autoUpdate, 'reuse empty arena shadows');
+    const wall = { minX:px-2, maxX:px+2, minZ:pz-1, maxZ:pz-.55, h:4 };
+    boxes.push(wall);
+    draw(STEP,1);
+    const tip = muzzleFlash.getWorldPosition(new THREE.Vector3());
+    check(rig.scale.x < 1 && tip.z > wall.maxZ, 'barrel stays in front of cover');
+    boxes.pop();
     const charger = activate('charger', 1, pz-5);
     charger.mode = 'windup';
     charger.modeT = .4;
@@ -315,7 +346,7 @@ function harness() {
     activate('charger', 1, pz+5).pop = 0;
     draw(STEP,1);
     render();
-    const shell = shellBatches.find(s => s.pool === pools.charger).batch;
+    const shell = shellByType.charger;
     check(shell.count === 2, 'batch visible decorations and cull the one behind the camera');
     const x = charger.parts.body.position.x;
     show('paused');
@@ -677,7 +708,8 @@ function harness() {
         const zoom = viewZoom(aspect, 75, 0);
         const vertical = 360 / Math.PI * Math.atan(Math.tan(75 * Math.PI / 360) / zoom);
         check(viewZoom(aspect, 75, 1) === 1, 'fixed vertical FOV');
-        if (aspect >= 16/9) check(zoom === 1, 'wide horizontal expansion');
+        if (aspect > 21/9) check(zoom > 1 && zoom <= 1.14, 'ultrawide taper');
+        else if (aspect >= 16/9) check(zoom === 1, 'wide horizontal expansion');
         else if (aspect >= 1) check(Math.abs(aspect / zoom - 16/9) < 1e-6, 'horizontal coverage');
         else check(vertical > 120 && vertical < 135, 'portrait distortion limit');
       }
@@ -742,25 +774,39 @@ function harness() {
     key('Escape');
     check(state === 'paused', 'closing settings returns to pause');
     const frozen = score;
+    const shadowFrame = renderer.info.render.frame;
+    tick();
+    check(renderer.info.render.frame === shadowFrame, 'no repeated paused GPU work');
+    applySettings();
+    tick();
+    check(renderer.info.render.frame > shadowFrame, 'settings invalidate pause cache');
     shake = 0.5;
     tick(1);
-    check(reducedMotion.matches ? shake === 0 : shake > 0, 'motion preference');
+    check(shake === 0, 'no frozen shake on pause');
     check(score === frozen, 'pause');
     key('Escape');
     check(state === 'playing', 'resume');
+    shake = .5;
+    tick();
+    check(reducedMotion.matches ? shake === 0 : shake > 0, 'motion preference in play');
     const before = runTime;
+    fpsAcc = fpsFrames = 0;
     tick(1);
+    check(fpsVal === 1, 'FPS measures unclamped elapsed time');
     check(runTime > before && runTime - before <= 0.10001, 'slow frame clamp');
     if (stage === 'checkpoint') {
       score = 420;
       hp = 37;
       startSector(5);
+      check(saved.get('state',null)?.sector === 5, 'primary checkpoint');
+      saved.set('state', {sector:-1});
+      check(readCheckpoint()?.sector === 5, 'recover a damaged checkpoint');
       return;
     }
     if (stage === 'restore') {
       check(sector === 5 && score === 420 && hp === 37, 'sector checkpoint');
       die();
-      check(!saved.get('state', null), 'cleared checkpoint');
+      check(!readCheckpoint(), 'both copies cleared on death');
       checkEdgeCases();
       checkCombat();
       checkArena();
@@ -777,6 +823,11 @@ function harness() {
     lock(null);
     lock(renderer.domElement);
     check(!lockLost, 'quick recapture should cancel pending pause');
+    const heading = yaw;
+    document.dispatchEvent(new PointerEvent('pointerrawupdate', {pointerType:'mouse', movementX:8}));
+    const rawYaw = yaw;
+    document.dispatchEvent(new MouseEvent('mousemove', {movementX:8}));
+    check(rawYaw !== heading && yaw === rawYaw, 'raw and coalesced aim counted once');
     const turn = () => {
       document.dispatchEvent(new MouseEvent('mousemove', { movementX: 50, movementY: -12 }));
       updateTurnBlur(1/60);
@@ -923,6 +974,7 @@ function harness() {
       await run('checkpoint');
       await reload();
       await run('restore');
+      await page.evaluate(() => window.checkRecovery());
       if (!light) {
         await page.evaluate(() => localStorage.clear());
         for (const mode of [0,1,2]) {

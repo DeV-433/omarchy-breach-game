@@ -1,7 +1,7 @@
 {
   "name": "Breach",
   "short_name": "Breach",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "description": "Neon arena shooter: clear sectors, topple bosses",
   "start_url": "./index.html",
   "scope": "./",
