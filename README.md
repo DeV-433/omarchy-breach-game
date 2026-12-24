@@ -1,10 +1,15 @@
-# Breach v1.2.0
+# Breach v1.2.1
 
 A neon arena first-person shooter for [Omarchy](https://omarchy.org)'s Game Vibes. Fight sector after sector of a hostile grid, pick an upgrade after each one, and topple a boss every fifth sector: a Warden and the Thumper by turns. It runs endlessly: your score and the furthest sector you reach are saved, along with your best runs, and a run in progress is saved at the start of every sector so you can pick it up later.
 
 It's one HTML file built on three.js. It takes on your desktop's Omarchy theme, with glowing bloom in dark themes.
 
-## What's new in 1.2.0
+## What's new in 1.2.1
+
+- A themed loading screen appears before WebGL starts and stays up until the first arena frame is ready. It respects reduced motion and OLED settings.
+- Shader preparation uses parallel compilation where the browser supports it. Both the standard and bloom rendering paths warm up before deployment.
+
+## 1.2.0
 
 - Startup prepares shaders using one example from each pool of identical objects.
 - Crowded fights batch repeated enemy details, check nearby enemies for collisions and upload only live sparks and projectiles. Physics still runs at 120 Hz.
@@ -84,6 +89,8 @@ CI verifies the renderer checksum and runs the game in ultrawide and portrait
 windows. It exercises keyboard controls, long frames, pause, restart and saved
 scores. Audio checks decode every clip, render stereo output and exercise
 volume controls, warning cancellation, crowded fights and pause cleanup.
-Performance checks cover collision order, particle wraparound, instance
-culling, paused shadows, buffer resizing and spatial audio reuse.
+Startup checks cover input during loading, reduced motion and the fallback for
+browsers without parallel shader compilation. Performance checks cover collision
+order, particle wraparound, instance culling, paused shadows, buffer resizing
+and spatial audio reuse.
 Game versions use major.minor.patch in the page metadata.
