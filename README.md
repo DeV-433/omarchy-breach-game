@@ -1,10 +1,18 @@
-# Breach v1.2.5
+# Breach v1.2.6
 
 A neon arena first-person shooter for [Omarchy](https://omarchy.org)'s Game Vibes. Fight sector after sector of a hostile grid, pick an upgrade after each one, and topple a boss every fifth sector: a Warden and the Thumper by turns. It runs endlessly: your score and the furthest sector you reach are saved, along with your best runs, and a run in progress is saved at the start of every sector so you can pick it up later.
 
 It's one HTML file built on three.js. It takes on your desktop's Omarchy theme, with glowing bloom in dark themes.
 
-## What's new in 1.2.5
+## What's new in 1.2.6
+
+- Enemies route around cover. Drones can cross low vaults and approach from the sides. Crawlers weave less in tight turns, and Brutes wait for an opening before releasing a ring.
+- Gunners and Lancers move to regain sight of you. Breaking sight makes Gunners and Bulwarks charge up again. Bulwarks back away and strafe when their shields break. Chargers check for a clear dash and commit to their line when the warning starts.
+- Turrets set their sweep at deployment. Mini-Thumpers spread out, and the Thumper anticipates your route. Its charge warning and two-second opening stay intact even if it drops below half health mid-charge.
+- Easy enemies aim at your current position. On Normal and Hard they react faster and lead steady movement by increasing amounts. Change direction to throw off their aim. A Lancer stops tracking for the final 0.45 seconds before firing.
+- The Warden follows a fixed pattern on Easy. On Normal and Hard it can bring a wall or reinforcements forward when you hide and deploy turrets earlier if you keep your distance. Every full rotation still includes all eight attacks.
+
+## 1.2.5
 
 - Enemies of the same type share draw calls for their bodies, optics and shadows. Each enemy still flashes and charges independently.
 - The rifle has a shoulder stock visible in tall windows and at wide fields of view. Larger radar contacts and a clearer direction marker help distinguish nearby threats.
@@ -96,7 +104,7 @@ Breach then appears in Game Vibes in the app launcher (Super + Space).
 - **Motion blur.** Under Display, choose Off, Low (default), Medium or High. Mouse and keyboard turns blur the arena in the direction of motion. The weapon and HUD stay sharp, and aiming down sights reduces the effect. Reduced motion disables it. With bloom on, the game applies blur in the existing output shader. With bloom off, turns require an extra framebuffer copy and draw. Choose Off to avoid that cost.
 - **OLED mode.** Open Display in `?` to switch it on or off. It starts on for dark themes and off for light themes. Dark themes get a black backdrop, deeper floor shadows and softer bloom. In either theme, OLED mode reduces full-screen flashes, lowers HUD brightness and moves the readouts by up to three pixels while keeping the borders and your aim fixed. Reduced motion disables the shift. Menus dim after a minute of inactivity and wake on input.
 - **3D resolution.** Native is the default and stays at 100% render scale (up to 2× device pixel ratio). Existing saved choices are preserved. Dynamic adjusts between 65% and 100% based on sustained frame times. Choose 75% for a fixed lower GPU load. Menus and the HUD stay at full resolution.
-- **Difficulty.** Easy, Normal or Hard, set in the settings and locked in when a run starts. Each step changes how hard enemies hit, how tough, fast, numerous and trigger-happy they are, how often repairs and ammo drop, how many spare magazines you start with, how wide the reload windows are, and how much every point is worth: Easy scores ×0.6, Hard ×1.6. Past runs show which mode they were played on.
+- **Difficulty.** Easy, Normal or Hard, set in the settings and locked in when a run starts. Higher difficulties bring more enemies with stronger attacks, faster reactions, more flanking and better aim against moving targets. They also reduce supplies and narrow the reload windows. Easy scores ×0.6 and Hard scores ×1.6. Past runs show which mode they were played on.
 
 ## Regression tests
 
@@ -119,7 +127,9 @@ volume controls, warning cancellation, crowded fights and pause cleanup.
 Startup checks cover input during loading, reduced motion and the fallback for
 browsers without parallel shader compilation. Performance checks cover collision
 order, particle wraparound, instance culling, paused shadows, buffer resizing
-and spatial audio reuse. The suite also simulates a damaged save and WebGL
+and spatial audio reuse. Combat tests exercise all enemy types on all three
+difficulties, including routes around cover and the timing of attack warnings.
+The suite also simulates a damaged save and WebGL
 context loss and restoration where supported.
 
 The benchmark runs seeded crowd, boss and pause scenarios at 800×450. It

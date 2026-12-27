@@ -52,6 +52,105 @@ function harness() {
     window.dispatchEvent(new KeyboardEvent('keyup', { code, key }));
   }
   const steps = n => { for (let i = 0; i < n && state === 'playing'; i++) update(STEP); };
+  function checkTactics(mode) {
+    const verify = (ok, msg) => check(ok, DIFFS[mode].name+' AI '+msg);
+    const tickAI = count => { for (let i = 0; i < count; i++) updateEnemies(STEP); };
+    const setup = (type, distance = 10) => {
+      clearWorld();
+      px = py = pz = trackX = trackZ = dashT = 0;
+      invuln = 60;
+      return activate(type,0,-distance);
+    };
+    // All runs use the same positions and a pending, different preference.
+    // Check observations and decisions, independent of projectile speed.
+    boxes = [];
+    mapLanes();
+    const gunner = setup('gunner',15);
+    trackX = 6;
+    gunner.fireT = 0;
+    tickAI(1);
+    verify(Math.abs(gunner.aimX-[0,1.254,2.376][mode]) < 1e-5, 'partial lead');
+    dashT = .1;
+    verify(!leadTime(15,15), 'dash cancels prediction');
+    const sniper = setup('sniper',20);
+    sniper.fireT = 0;
+    tickAI(142);
+    verify(sniper.locked && sniper.mode === 'aim', 'Lancer warns before shooting');
+    const locked = sniper.aimX;
+    px += 5;
+    tickAI(55);
+    verify(bullets.some(b => b.active) && sniper.aimX === locked, 'Lancer holds the locked shot');
+
+    const charger = setup('charger');
+    trackX = 6;
+    charger.modeT = 2;
+    tickAI(1);
+    const committed = charger.dirX;
+    verify(charger.mode === 'windup' && (committed > 0) === (mode > 0), 'charger chooses a lane');
+    px = -4;
+    tickAI(93);
+    verify(charger.mode === 'dash' && charger.dirX === committed, 'dash never homes');
+    const guard = setup('bulwark',7);
+    tickAI(1);
+    verify(guard.vz === 0, 'hold ground with shield');
+    guard.shieldHp = 0;
+    tickAI(1);
+    verify(guard.vz < 0, 'withdraw after shield breaks');
+
+    const turret = setup('turret');
+    const heading = turret.beamA, dir = turret.beamDir;
+    px = -6;
+    tickAI(120);
+    verify(turret.beamDir === dir && (turret.beamA-heading)*dir > 0 &&
+      (turret.beamA-heading)*dir < .3 && Number.isNaN(turret.prevD), 'predictable turret warmup');
+    for (const type of ['thumper','thumperBoss']) {
+      const e = setup(type,16);
+      trackX = 7;
+      startRush(e);
+      const landing = e.tx;
+      verify(e.mode === 'rush' && (landing > .01) === (mode > 0), type+' anticipates movement');
+      trackX = -7;
+      tickAI(12);
+      verify(e.tx === landing, 'committed landing');
+      if (type === 'thumperBoss') {
+        for (let i = 0; i < 180 && e.mode === 'rush'; i++) tickAI(1);
+        e.hp = e.maxHp*.4;
+        tickAI(75);
+        verify(e.mode === 'charge' && !quakes.some(q => q.active), 'enrage respects charge warning');
+      }
+    }
+
+    // A tall block separates both actors. No firing through it, but
+    // both pursuers and ranged enemies must find a way around it.
+    boxes = [{minX:-3,maxX:3,minZ:-6,maxZ:-4,h:5}];
+    mapLanes();
+    for (const type of ['drone','crawler','charger','brute','gunner','sniper','bulwark']) {
+      const e = setup(type);
+      e.fireT = 0;
+      tickAI(1);
+      verify(e.detour && !bullets.some(b => b.active), type+' respects cover');
+      const ranged = ['gunner','sniper','bulwark'].includes(type);
+      if (type === 'gunner' || type === 'bulwark') {
+        tickAI(12);
+        verify(e.charge === 0 && e.fireT >= .5, type+' reserves a visible windup');
+      }
+      let ready = false;
+      for (let i = 0; i < 1200 && !ready; i++) {
+        tickAI(1);
+        ready = ranged ? bullets.some(b => b.active) : Math.hypot(e.x,e.z) < 2.3;
+      }
+      verify(ready, type+' navigates cover');
+    }
+    const boss = setup('boss');
+    const cycle = BOSS_CYCLE.map(() => wardenAttack(boss,10));
+    verify(cycle[0] === (mode ? 'wall' : 'fan') &&
+      cycle.slice().sort().join() === BOSS_CYCLE.slice().sort().join(), 'Warden keeps the full attack rotation');
+    boxes[0].h = 1.15;
+    mapLanes();
+    const drone = setup('drone');
+    tickAI(1);
+    verify(!drone.detour, 'drone flies over low cover');
+  }
   window.checkDifficulty = (mode, resume) => {
     const names = ['EASY','NORMAL','HARD'], next = (mode+1)%3;
     const verify = (ok, msg) => check(ok, names[mode]+' '+msg);
@@ -127,6 +226,7 @@ function harness() {
     startSector(10);
     close(activate('thumperBoss',0,-8).hp,[1820,2600,3640],'Thumper health');
     verify(checkpoint.diff === mode && runDiff === mode, 'next sector retains mode');
+    checkTactics(mode);
   };
   window.checkAudio = async () => {
     for (const [name, [, ms]] of Object.entries(cuts)) {

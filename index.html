@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Breach</title>
-<meta name="version" content="1.2.5">
+<meta name="version" content="1.2.6">
 <link id="web-manifest" href="./manifest.json">
 <meta name="description" content="Neon arena shooter: clear sectors, topple bosses">
 <style>
@@ -1591,7 +1591,7 @@ let section = 0;
 const hints = {
   sens: 'Higher values turn the camera faster for the same mouse movement.',
   invert: 'When on, moving the mouse up aims down.',
-  difficulty: 'Changes enemy strength, ammo drops and score. Applies to new runs.',
+  difficulty: 'Changes enemy tactics, strength, supplies and score. Applies to new runs.',
   autoReload: 'Reload automatically when the magazine is empty.',
   shake: 'Adjust camera movement from impacts, jumps and explosions.',
   resolution: ['Adjusts 3D detail to keep play smooth. The HUD stays sharp.', 'Renders the arena at full resolution.', 'Renders at 75% width and height to reduce GPU load.'],
@@ -1619,6 +1619,8 @@ const cfg = { sens: saved.get('sens', 0.0022) / 0.0022, invert: false, fov: 75, 
   }
 }
 // What each difficulty changes. It is locked in when a run starts, so it can't be switched mid-run.
+//   think     seconds between route checks    lead   fraction of predicted movement
+//   flank     lateral pressure and turning response
 //   harm      damage taken            hp, boss   enemy and boss integrity
 //   rate      how often enemies fire   shot       how fast their shots, rings and walls travel
 //   speed     how fast enemies move    count      how many come in a wave
@@ -1626,9 +1628,9 @@ const cfg = { sens: saved.get('sens', 0.0022) / 0.0022, invert: false, fov: 75, 
 //   mags      spare magazines at the start   zone, emerg   width of the perfect and last-chance reload windows
 //   iframes   seconds untouchable after a hit   score   points earned
 const DIFFS = [
-  { name: 'EASY',   harm: 0.5, hp: 0.75, boss: 0.7, rate: 0.75, shot: 0.85, speed: 0.9,  count: 0.7,  heal: 1.7, ammo: 1.5,  mags: 6, zone: 1.45, emerg: 1.6, iframes: 0.6,  score: 0.6 },
-  { name: 'NORMAL', harm: 1,   hp: 1,    boss: 1,   rate: 1,    shot: 1,    speed: 1,    count: 1,    heal: 1,   ammo: 1,    mags: 4, zone: 1,    emerg: 1,   iframes: 0.35, score: 1 },
-  { name: 'HARD',   harm: 1.6, hp: 1.35, boss: 1.4, rate: 1.3,  shot: 1.2,  speed: 1.12, count: 1.35, heal: 0.5, ammo: 0.65, mags: 3, zone: 0.65, emerg: 0.7, iframes: 0.25, score: 1.6 },
+  { name: 'EASY', think: .26, lead: 0, flank: .2,   harm: 0.5, hp: 0.75, boss: 0.7, rate: 0.75, shot: 0.85, speed: 0.9,  count: 0.7,  heal: 1.7, ammo: 1.5,  mags: 6, zone: 1.45, emerg: 1.6, iframes: 0.6,  score: 0.6 },
+  { name: 'NORMAL', think: .18, lead: .38, flank: .6, harm: 1,   hp: 1,    boss: 1,   rate: 1,    shot: 1,    speed: 1,    count: 1,    heal: 1,   ammo: 1,    mags: 4, zone: 1,    emerg: 1,   iframes: 0.35, score: 1 },
+  { name: 'HARD', think: .12, lead: .72, flank: 1,   harm: 1.6, hp: 1.35, boss: 1.4, rate: 1.3,  shot: 1.2,  speed: 1.12, count: 1.35, heal: 0.5, ammo: 0.65, mags: 3, zone: 0.65, emerg: 0.7, iframes: 0.25, score: 1.6 },
 ];
 let DF = DIFFS[1], runDiff = 1, runOn = false;
 const emergW = () => EMERG_W * DF.emerg;
@@ -2960,6 +2962,7 @@ function makeEnemy(type, def, edgeMat, ringMat, shell) {
     fireT: 0.5, charge: 0.5, mode: 'approach', modeT: 0.5, dirX: 0.5, dirZ: 0.5, hitPlayer: false, speed: 0.5,
     attack: null, atkT: 0.5, atkCool: 0.5, tele: 0.5, cycle: 0, spiralA: 0.5, volleys: 0, orb: 0.5,
     aimY: 0.5, lx: 0.5, lz: 0.5, ly: 0.5, losT: 0.5, los: false, lunge: 0.5, bite: 0.5, tx: 0.5, tz: 0.5, coolFor: 0.5, 
+    routeT: 0, detour: false, wayX: 0.5, wayZ: 0.5, deferred: null, enraged: false,
     beamA: 0.5, beamDir: 1, beamLen: 0.5, prevD: NaN, aimX: 0.5, aimZ: 0.5, locked: false, face: 0.5, shieldHp: 0.5, shieldMax: 0.5, shieldFlash: 0.5 };
   const canBatch = def.pool > 1 && THREE.ShaderLib.standard.fragmentShader.includes('#include <color_fragment>');
   const add = (obj, y = 0) => {
@@ -3264,6 +3267,7 @@ function buildArena(layout) {
       x+w*edge.getX(j), h*(.5+edge.getY(j)), z+d*edge.getZ(j));
     boxes.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2, h });
   });
+  mapLanes();
   radarCover = new Path2D();
   for (const b of boxes) radarCover.rect(b.minX, b.minZ, b.maxX - b.minX, b.maxZ - b.minZ);
   coverMesh.instanceMatrix.needsUpdate = true;
@@ -3350,9 +3354,9 @@ function stompTarget(e) {
   if (e.segs) for (const segment of e.segs) if (withinStomp(segment,.34)) return segment;
   return null;
 }
-// Line of sight is costly, so each enemy refreshes its own ten times a second.
-function canSee(e, y, dt) {
-  if ((e.losT -= dt) <= 0) { e.losT = 0.1; e.los = lineOfSight(e.x, y, e.z, px, py + 1.3, pz); }
+// Recheck visibility on the reaction clock. Revalidate when committing a shot.
+function canSee(e, y, dt, targetY = 1.3) {
+  if ((e.losT -= dt) <= 0) { e.losT = DF.think*.55; e.los = lineOfSight(e.x, y, e.z, px, py + targetY, pz); }
   return e.los;
 }
 function lineOfSight(x1, y1, z1, x2, y2, z2) {
@@ -3538,6 +3542,7 @@ function startSector(n, restored = null) {
   clearWorld();
   const layout = Object.hasOwn(LAYOUTS, layoutKey) ? LAYOUTS[lastLayout = layoutKey] : layoutFor(n);
   buildArena(layout);
+  trackX = trackZ = 0;
   px = 0; pz = SPAWN_Z; pvx = 0; pvz = 0; yaw = 0; pitch = 0;
   // A fresh sector must start in the same state as its saved checkpoint.
   invuln = dashT = dashCd = jumpBuf = coyote = landT = 0;
@@ -3802,6 +3807,9 @@ function updatePlayer(dt) {
   }
   _tmp.x = px + pvx * dt; _tmp.z = pz + pvz * dt;
   pushOut(_tmp, PLAYER_R, py + STEP_UP);        // cover below the feet is stood on, not walked into
+  const dashing = dashT > 0 || hyp(pvx,pvz) > 18;
+  trackX = damp(trackX, dashing ? 0 : clamp((_tmp.x-px)/dt,-10,10), 6, dt);
+  trackZ = damp(trackZ, dashing ? 0 : clamp((_tmp.z-pz)/dt,-10,10), 6, dt);
   px = _tmp.x; pz = _tmp.z;
   updateJump(dt);
   if (moving && grounded) {
@@ -4404,12 +4412,20 @@ function activate(type, x, z, opts) {
     speed: e.def.speed * Math.min(1.45, 1 + 0.035 * (n - 1)) * DF.speed,
     attack: null, atkT: 0, atkCool: 2.5, tele: 0, cycle: 0, spiralA: 0, volleys: 0, orb: 0,
     aimY: py + 1.3, lx: x, lz: z, ly: 0, losT: 0, los: false, lunge: 0, bite: 0,
+    routeT: 0, detour: false, wayX: 0.5, wayZ: 0.5, deferred: null, enraged: false,
     tx: x, tz: z, coolFor: 0, beamA: random() * Math.PI * 2, beamDir: random() < 0.5 ? 1 : -1, beamLen: 0, prevD: NaN,
     aimX: px, aimZ: pz, locked: false, face: Math.atan2(-(px - x), -(pz - z)), shieldHp: 0, shieldMax: 0, shieldFlash: 0,
   });
   if (type === 'sniper') e.fireT = 1.2 + random() * 1.5;
   if (type === 'bulwark') e.shieldHp = e.shieldMax = 70 * hpScale;
   if (type === 'crawler') initCrawler(e);
+  if (type === 'turret') {
+    // Begin on the approach side of the player, with a visible run-up.
+    // Once the marker resolves, the sweep never reverses or tracks.
+    const cross = (pz-z)*trackX - (px-x)*trackZ;
+    if (Math.abs(cross) > 4 && DF.lead) e.beamDir = -Math.sign(cross);
+    e.beamA = Math.atan2(px-x,pz-z) - e.beamDir*(2.4 - 1.1*DF.flank + .08*e.phase);
+  }
   e.group.visible = true;
   e.group.position.set(x, 0, z);
   enemies.push(e);
@@ -4562,30 +4578,190 @@ function updateTrail(e) {
   for (; k < e.segs.length; k++) { e.segs[k].x = ax; e.segs[k].z = az; }
 }
 
+// One shared route map per clearance. The padded rim keeps all four neighbor
+// reads in bounds. Only rebuild the routes when a blocked pursuer needs them
+// and the player has entered a new cell. Drones clear low vaults.
+const stride = HALF * 2 + 2, cells = stride * stride;
+const routeQueue = new Uint16Array(cells);
+const neighbors = [-1, 1, -stride, stride];
+const lanes = [
+  { radius: .55, height: 2 }, { radius: .9, height: 0 }, { radius: 1.3, height: 0 }
+];
+function mapLanes() {
+  for (const lane of lanes) {
+    lane.goal = -1;
+    lane.open ??= new Uint8Array(cells);
+    lane.next ??= new Uint16Array(cells);
+    lane.open.fill(0);
+    lane.blocks = boxes.filter(b => b.h >= lane.height).map(b => ({
+      minX: b.minX - lane.radius, maxX: b.maxX + lane.radius,
+      minZ: b.minZ - lane.radius, maxZ: b.maxZ + lane.radius, h: b.h
+    }));
+    for (let z = -HALF; z < HALF; z++) for (let x = -HALF; x < HALF; x++) {
+      const i = cellAt(x,z);
+      if (Math.max(Math.abs(x+.5), Math.abs(z+.5)) > HALF-lane.radius) continue;
+      lane.open[i] = 1;
+      for (const b of lane.blocks) {
+        if (x+.5 >= b.minX && x+.5 <= b.maxX && z+.5 >= b.minZ && z+.5 <= b.maxZ) {
+          lane.open[i] = 0;
+          break;
+        }
+      }
+    }
+  }
+}
+function cellAt(x,z) {
+  return (Math.floor(z)+HALF+1)*stride + Math.floor(x)+HALF+1;
+}
+const cellX = i => i % stride - HALF - .5;
+const cellZ = i => Math.floor(i / stride) - HALF - .5;
+function nearestOpen(lane,x,z) {
+  const cell = cellAt(x,z);
+  if (lane.open[cell]) return cell;
+  // A player can be standing on top of cover or hugging its edge.
+  let best = 0, distance = Infinity;
+  for (let dz = -4; dz <= 4; dz++) for (let dx = -4; dx <= 4; dx++) {
+    const i = cell + dz*stride + dx;
+    if (!lane.open[i]) continue;
+    const d = (cellX(i)-x)**2 + (cellZ(i)-z)**2;
+    if (d < distance) { best = i; distance = d; }
+  }
+  return best;
+}
+function routeToPlayer(lane) {
+  const goal = cellAt(px,pz);
+  if (lane.goal === goal) return;
+  lane.goal = goal;
+  const { next, open } = lane;
+  next.fill(0);
+  const start = nearestOpen(lane,px,pz);
+  if (!start) return;
+  next[start] = routeQueue[0] = start;
+  let tail = 1;
+  for (let head = 0; head < tail; head++) {
+    const at = routeQueue[head];
+    for (let k = 0; k < 4; k++) {
+      const i = at + neighbors[k];
+      if (!open[i] || next[i]) continue;
+      next[i] = at;
+      routeQueue[tail++] = i;
+    }
+  }
+}
+function clearLane(lane,e,x,z) {
+  for (const b of lane.blocks) {
+    if (rayBox(e.x,0,e.z,x-e.x,0,z-e.z,b) < 1) return false;
+  }
+  return true;
+}
+function planRoute(e,dt) {
+  if ((e.routeT -= dt) > 0) return;
+  e.routeT = DF.think * (.9 + .03*e.phase);
+  const lane = e.type === 'drone' ? lanes[0] : e.type === 'brute' ? lanes[2] : lanes[1];
+  e.detour = !clearLane(lane,e,px,pz);
+  if (!e.detour) return;
+  routeToPlayer(lane);
+  let i = nearestOpen(lane,e.x,e.z);
+  // After reaching the last cell, close the remaining gap to a player
+  // hugging the wall, even when their cell is too narrow for our body.
+  if (!i || !lane.next[i] || lane.next[i] === i) { e.detour = false; return; }
+  // Look past the next tile on straightaways. At a corner, aim for
+  // the clear side before turning, even if a collision pushed us off-grid.
+  if (lane.open[cellAt(e.x,e.z)]) i = lane.next[i];
+  for (let k = 0; k < 3; k++) {
+    const j = lane.next[i];
+    if (i === j || !clearLane(lane,e,cellX(j),cellZ(j))) break;
+    i = j;
+  }
+  e.wayX = cellX(i); e.wayZ = cellZ(i);
+}
+
+// Track actual displacement, not key presses or velocity into a wall. Short,
+// partial leads reward a change in direction. Dashes never extend the lead.
+let trackX = 0, trackZ = 0;
+function leadTime(distance, speed) {
+  return dashT > 0 ? 0 : DF.lead * Math.min(.55, distance / speed);
+}
+function pursue(e,dt,dx,dz,dist,lead,turn,sway = 0) {
+  planRoute(e,dt);
+  if (e.detour) {
+    dx = e.wayX-e.x; dz = e.wayZ-e.z;
+    sway = 0;
+  } else {
+    const t = leadTime(dist,e.speed) * lead;
+    dx += trackX*t; dz += trackZ*t;
+  }
+  const len = hyp(dx,dz) || 1;
+  e.vx = damp(e.vx, (dx*e.speed-dz*sway)/len, turn, dt);
+  e.vz = damp(e.vz, (dz*e.speed+dx*sway)/len, turn, dt);
+}
+
 // ---- each enemy's behaviour: one small function per type, so each stays fast ------------
+// Seek a firing lane when hidden. With a clear shot, strafe at the
+// preferred range and turn away from walls before getting pinned against one.
+function skirmish(e,dt,dx,dz,dist,nx,nz,sees,near,far,strafe) {
+  if (!sees) {
+    pursue(e,dt,dx,dz,dist,0,5);
+    return;
+  }
+  e.detour = false;
+  const go = dist > far ? 1 : dist < near ? -1 : 0;
+  if ((e.sideT -= dt) <= 0) {
+    e.side *= -1;
+    e.sideT = 1.6 + e.phase*.25;
+  }
+  if ((e.routeT -= dt) <= 0) {
+    e.routeT = DF.think;
+    if (!clearLane(lanes[1],e,e.x-nz*e.side*2,e.z+nx*e.side*2) &&
+         clearLane(lanes[1],e,e.x+nz*e.side*2,e.z-nx*e.side*2)) {
+      e.side *= -1;
+      e.sideT = 1.5;
+    }
+  }
+  const side = e.side * strafe * (.65 + .55*DF.flank);
+  e.vx = damp(e.vx,(nx*go-nz*side)*e.speed,4,dt);
+  e.vz = damp(e.vz,(nz*go+nx*side)*e.speed,4,dt);
+}
+
+// Recheck at the muzzle on the firing step. If the projected point is
+// behind cover, take the open shot instead of aiming into the obstacle.
+function aimShot(e,x,y,z,targetY,dist,speed) {
+  if (!lineOfSight(x,y,z,px,targetY,pz)) return false;
+  const t = leadTime(dist,speed);
+  e.aimX = px + trackX*t;
+  e.aimZ = pz + trackZ*t;
+  if (t && !lineOfSight(x,y,z,e.aimX,targetY,e.aimZ)) {
+    e.aimX = px; e.aimZ = pz;
+  }
+  return true;
+}
 function aiSniper(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
   // Keeps its distance, then aims a laser for a long beat. For the last moment it stops
-  // tracking, so whoever keeps moving (or dashes) is never hit.
+  // tracking, giving the player time to dodge the locked beam.
   const AIM = 1.6, LOCK = 0.45;
   const sees = canSee(e, 3.0, dt);
   if (e.mode === 'aim') {
     e.modeT += dt;
     e.vx = damp(e.vx, 0, 8, dt); e.vz = damp(e.vz, 0, 8, dt);
     if (e.modeT < AIM - LOCK) {
-      e.aimX = damp(e.aimX, px, 7, dt); e.aimZ = damp(e.aimZ, pz, 7, dt); e.aimY = damp(e.aimY, py + 1.3, 7, dt);
+      const t = leadTime(dist,40*shotSpeed);
+      const response = 4 + DF.flank*5;
+      e.aimX = damp(e.aimX, px+trackX*t, response, dt);
+      e.aimZ = damp(e.aimZ, pz+trackZ*t, response, dt);
+      e.aimY = damp(e.aimY, py + 1.3, response, dt);
       if (!sees) { e.mode = 'approach'; e.fireT = 0.6; }
-    } else if (!e.locked) { e.locked = true; attackWarning(e, SFX.sniperLock); }
+    } else if (!e.locked) {
+      if (!lineOfSight(e.x,3,e.z,px,py+1.3,pz)) { e.mode = 'approach'; e.fireT = .6; return; }
+      if (!lineOfSight(e.x,3,e.z,e.aimX,e.aimY,e.aimZ)) { e.aimX = px; e.aimZ = pz; e.aimY = py+1.3; }
+      e.locked = true; attackWarning(e, SFX.sniperLock);
+    }
     if (e.mode === 'aim' && e.modeT >= AIM) {
       fireBullet(e.x, 3.0, e.z, e.aimX - e.x, e.aimY - 3.0, e.aimZ - e.z, 40 * shotSpeed, 24, 0.9);
       enemySound(e, SFX.sniperFire);
       e.mode = 'approach'; e.locked = false; e.fireT = 2.6 + random() * 1.2;
     }
   } else {
-    if ((e.sideT -= dt) <= 0) { e.side *= -1; e.sideT = 2 + random() * 2; }
-    const want = dist > 26 ? 1 : dist < 16 ? -1 : 0;
-    const ax = nx * want * e.speed - nz * e.side * e.speed * 0.5;
-    const az = nz * want * e.speed + nx * e.side * e.speed * 0.5;
-    e.vx = damp(e.vx, ax, 4, dt); e.vz = damp(e.vz, az, 4, dt);
+    skirmish(e,dt,dx,dz,dist,nx,nz,sees,16,26,.5);
     e.fireT -= dt * rate;
     if (e.fireT <= 0) {
       if (sees) {
@@ -4599,25 +4775,36 @@ function aiBulwark(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
   // Turns slowly behind its shield and closes in, firing bursts over it.
   let turn = Math.atan2(-dx, -dz) - e.face;
   turn = Math.atan2(Math.sin(turn), Math.cos(turn));
-  e.face += clamp(turn, -1.1 * dt, 1.1 * dt);
-  const go = dist > 8 ? 1 : dist < 5 ? -0.5 : 0;
-  const ax = nx * go * e.speed;
-  const az = nz * go * e.speed;
-  e.vx = damp(e.vx, ax, 3, dt); e.vz = damp(e.vz, az, 3, dt);
+  const step = (.8 + DF.flank*.5)*dt;
+  e.face += clamp(turn,-step,step);
+  const sees = canSee(e,2.45,dt);
+  // Back off and strafe once the shield breaks. Turning stays limited
+  // throughout a volley so circling behind a shield is still effective.
+  if (e.shieldHp > 0) skirmish(e,dt,dx,dz,dist,nx,nz,sees,5,8,.24);
+  else skirmish(e,dt,dx,dz,dist,nx,nz,sees,10,14,.72);
+  // Breaking sight interrupts the burst. Show a fresh windup on reacquisition.
   e.fireT -= dt * rate;
+  if (!sees || Math.abs(turn) >= .7) {
+    e.volleys = 0;
+    e.fireT = Math.max(.5,e.fireT);
+  }
   e.charge = e.volleys === 0 && e.fireT < 0.5 ? 1 - Math.max(0, e.fireT) / 0.5 : 0;
   if (e.fireT <= 0) {
-    if (Math.abs(turn) < 0.7 && lineOfSight(e.x, 2.45, e.z, px, py + 1.3, pz)) {
-      fireBullet(e.x - Math.sin(e.face) * 0.6, 2.45, e.z - Math.cos(e.face) * 0.6, dx, py + 1.3 - 2.45, dz, 16 * shotSpeed, 9);
+    const x = e.x - Math.sin(e.face)*.6, z = e.z - Math.cos(e.face)*.6;
+    if (sees && Math.abs(turn) < .7 && aimShot(e,x,2.45,z,py+1.3,dist,16*shotSpeed)) {
+      fireBullet(x,2.45,z,e.aimX-x,py+1.3-2.45,e.aimZ-z,16*shotSpeed,9);
       enemySound(e, SFX.enemyShot, 0.75);
       if (++e.volleys >= 3) { e.volleys = 0; e.fireT = 2.6 + random(); } else e.fireT = 0.17;
-    } else e.fireT = 0.25;
+    } else { e.volleys = 0; e.fireT = .55; }
   }
 }
 function aiThumper(e, dt, n, rate, shotSpeed, dx, dz, dist) {
   // Rushes to the player's side almost at once, charges, and blasts a ring along the floor that
   // only a jump (or a dash) avoids. Then it stands spent for a moment, open to fire, and comes again.
-  const d = e.def, enraged = d.boss && e.hp < e.maxHp * 0.5, T = d.chargeT * (enraged ? 0.75 : 1);
+  // Crossing half health mid-charge must not shorten an announced warning.
+  const d = e.def;
+  if (e.mode !== 'charge') e.enraged = !!d.boss && e.hp < e.maxHp*.5;
+  const enraged = e.enraged, T = d.chargeT * (enraged ? .75 : 1);
   e.modeT += dt;
   if (e.mode === 'approach') {                  // a beat after arriving, then the first rush
     e.vx = damp(e.vx, 0, 6, dt); e.vz = damp(e.vz, 0, 6, dt);
@@ -4657,7 +4844,8 @@ function aiTurret(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
   e.vx = e.vz = 0;
   e.modeT += dt;
   if (e.modeT > 1.4 && e.modeT - dt <= 1.4) enemySound(e, SFX.turretLive);
-  const live = e.modeT > 1.4, sweep = (0.85 + 0.02 * n) * e.beamDir;
+  const live = e.modeT > 1.4;
+  const sweep = Math.min(1.65,.7 + .25*DF.flank + .02*n) * e.beamDir;
   e.beamA += sweep * dt * (live ? 1 : 0.15);
   const sx = Math.sin(e.beamA), sz = Math.cos(e.beamA);
   e.beamLen = rayWorld(e.x + sx * 0.5, 0.45, e.z + sz * 0.5, sx, 0, sz, arenaDiagonal) + 0.5;
@@ -4678,7 +4866,12 @@ function aiCrawler(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
   // Slithers at the player in long S-curves, low to the ground, and lunges when close.
   // Jump it, stomp it, or shoot it before it bites.
   const close = dist < 5;
-  let turn = Math.atan2(dx, dz) + Math.sin(e.t * 3 + e.phase) * (close ? 0.25 : 0.85) - e.face;
+  planRoute(e,dt);
+  const lead = leadTime(dist,e.speed) * (close ? .35 : .85);
+  const heading = e.detour ? Math.atan2(e.wayX-e.x,e.wayZ-e.z) :
+    Math.atan2(dx+trackX*lead,dz+trackZ*lead);
+  const weave = e.detour ? .08 : close ? .25 : .55 + .4*DF.flank;
+  let turn = heading + Math.sin(e.t*3+e.phase)*weave - e.face;
   turn = Math.atan2(Math.sin(turn), Math.cos(turn));
   e.face += clamp(turn, -4.5 * dt, 4.5 * dt);
   e.lunge = close ? Math.min(1, e.lunge + dt * 2) : Math.max(0, e.lunge - dt * 2);
@@ -4688,14 +4881,14 @@ function aiCrawler(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
     if ((e.bite -= dt) <= 0) {
       e.bite = 0; e.cool = 1.1;
       enemySound(e, SFX.biteSnap);
-      if (dist < BITE_R && py < 0.7) {
+      if (dist < BITE_R && py < 0.7 && lineOfSight(e.x,.45,e.z,px,py+.45,pz)) {
         damagePlayer(14, e.x, e.z);
         e.vx = -nx * 8; e.vz = -nz * 8; e.stun = 0.35;
       }
     }
     return;
   }
-  if (dist < BITE_R - 0.3 && e.cool <= 0 && py < 1.2) {
+  if (dist < BITE_R - 0.3 && e.cool <= 0 && py < 1.2 && lineOfSight(e.x,.45,e.z,px,py+.45,pz)) {
     e.bite = BITE_WIND;
     attackWarning(e, SFX.biteHiss);
   }
@@ -4708,22 +4901,20 @@ function aiDrone(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
   if (cfg.spatial !== ORIGINAL && dist < 10 && (e.t + e.phase) % 1 < dt && due('hover', .23)) {
     enemySound(e, SFX.hover);
   }
-  const wob = Math.sin(e.t * 2.2 + e.phase) * 2.4;
-  const ax = nx * e.speed - nz * wob;
-  const az = nz * e.speed + nx * wob;
-  e.vx = damp(e.vx, ax, 3, dt); e.vz = damp(e.vz, az, 3, dt);
+  // Split the approach across the two flanks, then converge to make contact.
+  const wide = clamp((dist-3)/6,0,1);
+  const sway = wide * (Math.sin(e.t*2.2+e.phase)*1.6 + e.side*DF.flank*2.6);
+  pursue(e,dt,dx,dz,dist,wide,4,sway);
 }
 function aiGunner(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
-  if ((e.sideT -= dt) <= 0) { e.side *= -1; e.sideT = 2 + random() * 2.5; }
-  const want = dist > 15 ? 1 : dist < 9 ? -1 : 0;
-  const ax = nx * want * e.speed - nz * e.side * e.speed * 0.6;
-  const az = nz * want * e.speed + nx * e.side * e.speed * 0.6;
-  e.vx = damp(e.vx, ax, 4, dt); e.vz = damp(e.vz, az, 4, dt);
+  const sees = canSee(e,2,dt,1.2);
+  skirmish(e,dt,dx,dz,dist,nx,nz,sees,9,15,.6);
   e.fireT -= dt * rate;
-  const sees = canSee(e, 2.0, dt);
+  if (!sees) e.fireT = Math.max(.55,e.fireT);
   e.charge = e.fireT < 0.55 ? 1 - Math.max(0, e.fireT) / 0.55 : 0;      // the eye swells before it fires
   if (e.fireT <= 0) {
-    if (sees) {
+    if (sees && aimShot(e,e.x,2,e.z,py+1.2,dist,15*shotSpeed)) {
+      dx = e.aimX-e.x; dz = e.aimZ-e.z;
       const spread = n >= 6 ? [-0.16, 0, 0.16] : [0];
       for (const s of spread) {
         const c = Math.cos(s), si = Math.sin(s), bx = dx * c - dz * si, bz = dx * si + dz * c;
@@ -4731,18 +4922,27 @@ function aiGunner(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
       }
       enemySound(e, SFX.enemyShot, 1);
       e.fireT = 2.2 + random() * 0.8;
-    } else e.fireT = 0.25;
+    } else e.fireT = .55;
   }
+}
+function clearCharge(e,dx,dz) {
+  // Clearance up to contact is enough for a player backed against a wall.
+  const travel = Math.max(0,1 - (e.def.r+PLAYER_R)/Math.max(.01,hyp(dx,dz)));
+  return clearLane(lanes[1],e,e.x+dx*travel,e.z+dz*travel) &&
+    lineOfSight(e.x,1,e.z,e.x+dx,1,e.z+dz);
 }
 function aiCharger(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
   e.modeT += dt;
   if (e.mode === 'approach') {
-    const ax = nx * e.speed;
-    const az = nz * e.speed;
-    e.vx = damp(e.vx, ax, 4, dt); e.vz = damp(e.vz, az, 4, dt);
-    e.dirX = nx; e.dirZ = nz;
-    if (e.modeT > 1.5 && dist < 13 && lineOfSight(e.x, 1, e.z, px, py + 1, pz)) {
-      e.mode = 'windup'; e.modeT = 0; e.dirX = nx; e.dirZ = nz;
+    pursue(e,dt,dx,dz,dist,.5,4);
+    if (e.modeT > 1.5 && dist < 13 && clearCharge(e,dx,dz)) {
+      // Commit before the shake begins. No steering during windup or dash.
+      const t = leadTime(dist,12);
+      if (t && clearCharge(e,dx+trackX*t,dz+trackZ*t)) {
+        dx += trackX*t; dz += trackZ*t;
+      }
+      const length = hyp(dx,dz) || 1;
+      e.mode = 'windup'; e.modeT = 0; e.dirX = dx/length; e.dirZ = dz/length;
       attackWarning(e, SFX.chargerWind);
     }
   } else if (e.mode === 'windup') {
@@ -4762,13 +4962,14 @@ function aiCharger(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
   }
 }
 function aiBrute(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
-  const ax = nx * e.speed;
-  const az = nz * e.speed;
-  e.vx = damp(e.vx, ax, 2, dt); e.vz = damp(e.vz, az, 2, dt);
+  pursue(e,dt,dx,dz,dist,1.3,2);
   e.fireT -= dt * rate * 0.45;
   e.charge = e.fireT < 0.8 ? 1 - Math.max(0, e.fireT) / 0.8 : 0;
   if (e.fireT <= 0) {
-    const count = n >= 8 ? 14 : 10, off = random() * Math.PI;
+    // Wait for an opening, then rotate the ring toward the escape lane.
+    if (!lineOfSight(e.x,1.2,e.z,px,1.2,pz)) { e.fireT = .8; return; }
+    const count = n >= 8 ? 14 : 10, t = leadTime(dist,8*shotSpeed);
+    const off = Math.atan2(dz+trackZ*t,dx+trackX*t) + (random()-.5)*(1-DF.lead)*2*Math.PI/count;
     for (let i = 0; i < count; i++) {
       const a = off + i / count * Math.PI * 2;
       fireBullet(e.x, 1.2, e.z, Math.cos(a), 0, Math.sin(a), 8 * shotSpeed, 12, 1.2);
@@ -4779,15 +4980,34 @@ function aiBrute(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
 }
 const AI = { sniper: aiSniper, bulwark: aiBulwark, thumper: aiThumper, thumperBoss: aiThumper, turret: aiTurret, crawler: aiCrawler, drone: aiDrone, gunner: aiGunner, charger: aiCharger, brute: aiBrute, boss: aiBoss };
 
-// A thumper picks a clear spot at the player's side, on the side it comes from, and rushes there.
+// Score landing sites once per rush. Mini-thumpers spread out, the boss
+// cuts across a longer escape route. Keep the aim fixed once the rush starts.
 function startRush(e) {
-  const d = e.def, m = HALF - d.r - 1, base = Math.atan2(e.x - px, e.z - pz);
-  let spot = null;
-  for (let i = 0; i < 24 && !spot; i++) {
-    const a = base + (i ? (random() * 2 - 1) * (0.6 + i * 0.15) : 0), x = px + Math.sin(a) * d.standOff, z = pz + Math.cos(a) * d.standOff;
-    if (Math.abs(x) < m && Math.abs(z) < m && !nearBox(x, z, d.r + 0.4)) spot = { x, z };
+  const d = e.def, limit = HALF-d.r-.4;
+  const base = Math.atan2(e.x-px,e.z-pz);
+  const lead = dashT > 0 ? 0 : DF.lead*(d.boss ? .8 : .5);
+  const cx = clamp(px+trackX*lead,-limit,limit), cz = clamp(pz+trackZ*lead,-limit,limit);
+  let best = Infinity;
+  for (let ring = 0; ring < 3 && best === Infinity; ring++) {
+    for (let i = 0; i < 20; i++) {
+      const a = base + i*Math.PI/10, radius = d.standOff + ring*1.5;
+      const x = cx+Math.sin(a)*radius, z = cz+Math.cos(a)*radius;
+      if (Math.abs(x)>limit || Math.abs(z)>limit || nearBox(x,z,d.r+.3)) continue;
+      const gap = hyp(x-px,z-pz);
+      if (gap < d.r+2) continue;
+      let cost = Math.abs(gap-d.standOff)*.45 + (1-Math.cos(a-base))*(1.4-DF.flank);
+      cost -= lead*(trackX*Math.sin(a)+trackZ*Math.cos(a));
+      if (hyp(e.x-x,e.z-z) < 3) cost += DF.flank*3;
+      for (const o of enemies) {
+        if (o === e || !o.def.rush) continue;
+        const distance = o.mode === 'rush' ? hyp(x-o.tx,z-o.tz) : hyp(x-o.x,z-o.z);
+        cost += Math.max(0,6-distance)*DF.flank;
+      }
+      if (cost < best) { best = cost; e.tx = x; e.tz = z; }
+    }
   }
-  spot ??= { x: clamp(px + d.standOff, -m, m), z: clamp(pz, -m, m) };
+  // Don't commit to a point inside cover if the player is boxed in.
+  if (best === Infinity) { e.modeT -= .25; return; }
   // The boss leaves company behind where it set off from: none to three of the grid's lesser kind.
   if (d.boss && enemies.length < 14) {
     const kinds = sector >= 3 ? ['drone', 'crawler', 'charger'] : ['drone', 'crawler'];
@@ -4796,7 +5016,6 @@ function startRush(e) {
       if (at) beginSpawn(kinds[Math.floor(random() * kinds.length)], null, { at });
     }
   }
-  e.tx = spot.x; e.tz = spot.z;
   e.mode = 'rush'; e.modeT = 0;
   enemySound(e, SFX.rush, d.boss);
 }
@@ -4810,15 +5029,35 @@ function clearSpotNear(x0, z0) {
 }
 
 const BOSS_CYCLE = ['fan', 'wall', 'spiral', 'turrets', 'fan', 'summon', 'wall', 'spiral'];
+// Swap adjacent attacks to suit the terrain without dropping any pattern
+// or chaining the same attack. Easy retains the learnable fixed sequence.
+function wardenAttack(e,dist) {
+  const index = e.cycle++ % BOSS_CYCLE.length;
+  if (e.deferred) {
+    const attack = e.deferred;
+    e.deferred = null;
+    return attack;
+  }
+  const first = BOSS_CYCLE[index];
+  // Keep the final wall/spiral pair in order so consecutive cycles never repeat.
+  if (!DF.lead || index % 2 || index === 6) return first;
+  const blocked = !lineOfSight(e.x,e.y,e.z,px,py+1.3,pz);
+  const swap = first === 'fan' ? blocked : dist > 18 - 5*DF.flank;
+  if (!swap) return first;
+  e.deferred = first;
+  return BOSS_CYCLE[index+1];
+}
 function aiBoss(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
   const enraged = e.hp < e.maxHp * 0.5;
   e.orb += dt * (enraged ? 0.4 : 0.25);
-  const tx = Math.sin(e.orb) * 8, tz = -5 + Math.cos(e.orb * 1.3) * 5;
+  const pressure = clamp((dist-12)/10, -1, 1)*DF.flank;
+  const tx = Math.sin(e.orb)*8 + nx*pressure*5;
+  const tz = -5 + Math.cos(e.orb*1.3)*5 + nz*pressure*5;
   e.vx = damp(e.vx, (tx - e.x) * 0.8, 2, dt); e.vz = damp(e.vz, (tz - e.z) * 0.8, 2, dt);
   if (!e.attack) {
     e.atkCool -= dt * (enraged ? 1.6 : 1) * rate;
     if (e.atkCool <= 0) {
-      e.attack = BOSS_CYCLE[e.cycle++ % BOSS_CYCLE.length];
+      e.attack = wardenAttack(e,dist);
       e.atkT = 0; e.tele = 0.7; e.volleys = 0; e.fireT = 0;
       attackWarning(e, SFX.bossTele);
     }
@@ -4843,7 +5082,9 @@ function aiBoss(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
   } else if (e.attack === 'fan') {
     if (e.atkT > e.volleys * 0.45) {
       e.volleys++;
-      const ex = e.x + nx * 2, ez = e.z + nz * 2, dx = px - ex, dz = pz - ez, count = enraged ? 9 : 7;
+      const ex = e.x + nx*2, ez = e.z + nz*2, count = enraged ? 9 : 7;
+      const t = leadTime(dist,13*shotSpeed) * e.volleys/3;
+      const dx = px-ex+trackX*t, dz = pz-ez+trackZ*t;
       for (let i = 0; i < count; i++) {
         const s = (i - (count - 1) / 2) * 0.12, c = Math.cos(s), si = Math.sin(s);
         fireBullet(ex, e.y, ez, dx * c - dz * si, (py + 1.3 - e.y), dx * si + dz * c, 13 * shotSpeed, 12, 1.4);
