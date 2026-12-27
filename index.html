@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Breach</title>
-<meta name="version" content="1.2.6">
+<meta name="version" content="1.2.7">
 <link id="web-manifest" href="./manifest.json">
 <meta name="description" content="Neon arena shooter: clear sectors, topple bosses">
 <style>
@@ -4842,6 +4842,13 @@ function aiThumper(e, dt, n, rate, shotSpeed, dx, dz, dist) {
 function aiTurret(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
   // Warms up, then sweeps its beam round and round; cover blocks it, and so does being in the air.
   e.vx = e.vz = 0;
+  // Give the player one dodge to read at the crossing. Restart with the
+  // full beam preview, never a hit from crossing a dormant sweep.
+  if (lwalls.some(wallClose)) {
+    e.modeT = 0;
+    e.prevD = NaN;
+    return;
+  }
   e.modeT += dt;
   if (e.modeT > 1.4 && e.modeT - dt <= 1.4) enemySound(e, SFX.turretLive);
   const live = e.modeT > 1.4;
@@ -5056,7 +5063,9 @@ function aiBoss(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
   e.vx = damp(e.vx, (tx - e.x) * 0.8, 2, dt); e.vz = damp(e.vz, (tz - e.z) * 0.8, 2, dt);
   if (!e.attack) {
     e.atkCool -= dt * (enraged ? 1.6 : 1) * rate;
-    if (e.atkCool <= 0) {
+    // Run the cooldown during the sweep, but wait for both walls to pass
+    // before starting the next telegraph. No extra delay at the far edge.
+    if (e.atkCool <= 0 && !lwalls.some(wallPending)) {
       e.attack = wardenAttack(e,dist);
       e.atkT = 0; e.tele = 0.7; e.volleys = 0; e.fireT = 0;
       attackWarning(e, SFX.bossTele);
@@ -5120,6 +5129,14 @@ function aiBoss(e, dt, n, rate, shotSpeed, dx, dz, dist, nx, nz) {
 // ---- laser walls ----------------------------------------------------------------------
 // Too tall to jump. It hurts whoever it passes over outside the gap, unless they dash through it.
 const LW_H = 7, LW_WARM = 0.9, LW_DMG = 22;
+// prevS is the signed distance remaining at the last physics step. A
+// delayed or warming wall has no distance sample yet but is still pending.
+function wallPending(w) {
+  return w.active && !w.hit && (Number.isNaN(w.prevS) || w.prevS > 0);
+}
+function wallClose(w) {
+  return wallPending(w) && w.prevS <= w.speed * 1.1;
+}
 function laserWall(delay, enraged, shotSpeed, axis = random() < 0.5 ? 0 : 1) {
   const w = lwalls.find(w => !w.active);
   if (!w) return null;
@@ -5562,10 +5579,10 @@ function drawEnemies(live, alpha) {
     } else if (e.type === 'turret') {
       p.head.rotation.y = e.beamA;
       p.ring.rotation.z += live * 4;
-      const warm = e.modeT < 1.4, sx = Math.sin(e.beamA), sz = Math.cos(e.beamA), len = Math.max(0.1, e.beamLen - 0.5);
+      const warm = e.modeT <= 1.4, sx = Math.sin(e.beamA), sz = Math.cos(e.beamA), len = Math.max(0.1, e.beamLen - 0.5);
       e.beam.position.set(e.x + sx * 0.5, 0.45, e.z + sz * 0.5);
       e.beamFloor.position.set(e.x + sx * 0.5, 0.03, e.z + sz * 0.5);
-      for (const m of [e.beam, e.beamFloor]) { m.rotation.y = e.beamA; m.scale.z = len; m.visible = e.stun <= 0; }
+      for (const m of [e.beam, e.beamFloor]) { m.rotation.y = e.beamA; m.scale.z = len; m.visible = e.stun <= 0 && e.modeT > 0; }
       // Warming up, the beam flickers faintly where it will sweep; live, it burns.
       e.beamMat.opacity = warm ? (Math.sin(time * 30) > 0 ? 0.3 : 0.1) : 0.85 + Math.sin(time * 40) * 0.1;
       e.floorMat.opacity = warm ? 0.08 : 0.28;
@@ -6250,7 +6267,7 @@ function drawRadar() {
     c.lineWidth = 3; c.stroke(); c.lineWidth = 2;
   }
   for (const e of enemies) {
-    if (e.type !== 'turret' || e.modeT < 1.4 || e.stun > 0) continue;
+    if (e.type !== 'turret' || e.modeT <= 1.4 || e.stun > 0) continue;
     plot(e.x + Math.sin(e.beamA) * e.beamLen, e.z + Math.cos(e.beamA) * e.beamLen);
     const ex = _rx, ey = _ry;
     plot(e.x, e.z);

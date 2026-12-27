@@ -1,10 +1,14 @@
-# Breach v1.2.6
+# Breach v1.2.7
 
 A neon arena first-person shooter for [Omarchy](https://omarchy.org)'s Game Vibes. Fight sector after sector of a hostile grid, pick an upgrade after each one, and topple a boss every fifth sector: a Warden and the Thumper by turns. It runs endlessly: your score and the furthest sector you reach are saved, along with your best runs, and a run in progress is saved at the start of every sector so you can pick it up later.
 
 It's one HTML file built on three.js. It takes on your desktop's Omarchy theme, with glowing bloom in dark themes.
 
-## What's new in 1.2.6
+## What's new in 1.2.7
+
+- The Warden waits for both laser walls to pass you before signaling its next attack. Turret beams switch off when a wall is about 1.1 seconds away, then show their usual 1.4-second warning before firing again.
+
+## 1.2.6
 
 - Enemies route around cover. Drones can cross low vaults and approach from the sides. Crawlers weave less in tight turns, and Brutes wait for an opening before releasing a ring.
 - Gunners and Lancers move to regain sight of you. Breaking sight makes Gunners and Bulwarks charge up again. Bulwarks back away and strafe when their shields break. Chargers check for a clear dash and commit to their line when the warning starts.

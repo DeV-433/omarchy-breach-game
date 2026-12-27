@@ -145,6 +145,32 @@ function harness() {
     const cycle = BOSS_CYCLE.map(() => wardenAttack(boss,10));
     verify(cycle[0] === (mode ? 'wall' : 'fan') &&
       cycle.slice().sort().join() === BOSS_CYCLE.slice().sort().join(), 'Warden keeps the full attack rotation');
+    // A second, delayed wall must still hold the Warden after the first
+    // gap is cleared. A distant wall alone must not silence the turrets.
+    const sentry = activate('turret',8,0);
+    boss.cycle = 7; // follow the crossing with a spiral
+    sentry.modeT = 2;
+    boss.atkCool = 0;
+    const first = laserWall(0,true,DF.shot,0);
+    const second = laserWall(1.8,true,DF.shot,1);
+    first.prevS = -1;
+    tickAI(1);
+    verify(!boss.attack && sentry.modeT > 2, 'wait for the delayed wall');
+    second.warm = 0;
+    second.prevS = second.speed;
+    sentry.prevD = 1;
+    tickAI(1);
+    drawEnemies(STEP,1);
+    verify(!boss.attack && !sentry.modeT && Number.isNaN(sentry.prevD) &&
+      !sentry.beam.visible && !sentry.beamFloor.visible, 'quiet crossing');
+    second.prevS = -1;
+    tickAI(1);
+    drawEnemies(STEP,1);
+    verify(boss.attack && boss.tele > 0 && sentry.beam.visible, 'telegraph after the last crossing');
+    tickAI(150);
+    verify(Number.isNaN(sentry.prevD), 'turret previews before sweeping again');
+    tickAI(24);
+    verify(Number.isFinite(sentry.prevD), 'turret resumes live sweep');
     boxes[0].h = 1.15;
     mapLanes();
     const drone = setup('drone');
