@@ -2250,6 +2250,7 @@ function build() {
       scene.add(batch);
     }
     for (let i = 0; i < def.pool; i++) pools[type].push(makeEnemy(type, def, edgeMats[type], ringMats[type], shell));
+    batchSolids(pools[type]);
   }
 
   // Spawn markers: a ring on the floor and a beam of light, a second before an enemy arrives.
@@ -2859,13 +2860,69 @@ function enemyShell(type, def) {
   });
 }
 
+// Opaque parts with the same geometry and finish share both the lit and
+// shadow draws. Keep transforms in world space so off-camera casters still
+// reach the sun's shadow map. Each enemy keeps its own flash/charge intensity.
+const solidBatches = [];
+function batchSolids(pool) {
+  const groups = new Map();
+  for (const e of pool) {
+    for (const entry of e.solids) {
+      if (!groups.has(entry.part.geometry)) groups.set(entry.part.geometry, []);
+      groups.get(entry.part.geometry).push(entry);
+    }
+  }
+  for (const [geometry, entries] of groups) {
+    const material = entries[0].part.material.clone();
+    const batch = new THREE.InstancedMesh(geometry, material, entries.length);
+    batch.castShadow = true;
+    batch.frustumCulled = false;
+    batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    if (material.isMeshStandardMaterial) {
+      // Supply the final emissive RGB via instanceColor, leaving diffuse
+      // reflectance and the standard lighting calculation untouched.
+      material.onBeforeCompile = shader => {
+        shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>',
+          'totalEmissiveRadiance = vColor.rgb;');
+      };
+      batch.setColorAt(0, material.emissive);
+      batch.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    }
+    batch.count = 1;
+    solidBatches.push(batch);
+    scene.add(batch);
+    for (const entry of entries) entry.batch = batch;
+  }
+}
+
+const instanceGlow = new THREE.Color();
+function packSolids() {
+  for (const batch of solidBatches) batch.count = 0;
+  for (const e of enemies) {
+    for (const { batch, part } of e.solids) {
+      const i = batch.count++;
+      batch.setMatrixAt(i, part.matrixWorld);
+      if (batch.instanceColor) {
+        const material = part.material;
+        batch.setColorAt(i, instanceGlow.copy(material.emissive).multiplyScalar(material.emissiveIntensity));
+      }
+    }
+  }
+  for (const batch of solidBatches) {
+    batch.visible = batch.count > 0;
+    if (!batch.visible) continue;
+    uploadPrefix(batch.instanceMatrix, batch.count);
+    if (batch.instanceColor) uploadPrefix(batch.instanceColor, batch.count);
+  }
+}
+
 function makeEnemy(type, def, edgeMat, ringMat, shell) {
   const g = new THREE.Group();
   const base = def.glow * (DARK ? 1 : .6);
   const body = new THREE.MeshStandardMaterial({ color: tint(def.color), emissive: col(def.color), emissiveIntensity: base, roughness: 0.35, metalness: 0.25, flatShading: true });
   // Every enemy carries every field from birth, in one order and one type each, so all of them share
   // one hidden class: property reads stay fast, and number fields are updated in place, not reallocated.
-  const e = { type, def, group: g, body, active: false, audioGeneration: 0, windup: null, parts: {}, extra: [], base,
+  const e = { type, def, group: g, body, active: false, audioGeneration: 0, windup: null, parts: {}, extra: [], solids: [], base,
     eyeMat: null, laser: null, laserMat: null, shieldMat: null, beam: null, beamFloor: null, beamMat: null, floorMat: null,
     segs: null, tail: null, cages: null, spin: 0, trail: null, trailN: 0, trailHead: 0,
     x: 0.5, z: 0.5, y: 0.5, vx: 0.5, vz: 0.5, hp: 0.5, maxHp: 0.5, t: 0.5, phase: 0.5, flash: 0.5, cool: 0.5, stun: 0.5, pop: 0.5, side: 1, sideT: 0.5,
@@ -2873,7 +2930,18 @@ function makeEnemy(type, def, edgeMat, ringMat, shell) {
     attack: null, atkT: 0.5, atkCool: 0.5, tele: 0.5, cycle: 0, spiralA: 0.5, volleys: 0, orb: 0.5,
     aimY: 0.5, lx: 0.5, lz: 0.5, ly: 0.5, losT: 0.5, los: false, lunge: 0.5, bite: 0.5, tx: 0.5, tz: 0.5, coolFor: 0.5, 
     beamA: 0.5, beamDir: 1, beamLen: 0.5, prevD: NaN, aimX: 0.5, aimZ: 0.5, locked: false, face: 0.5, shieldHp: 0.5, shieldMax: 0.5, shieldFlash: 0.5 };
-  const add = (obj, y = 0) => { obj.position.y = y; if (obj.isMesh) obj.castShadow = true; g.add(obj); return obj; };
+  const canBatch = def.pool > 1 && THREE.ShaderLib.standard.fragmentShader.includes('#include <color_fragment>');
+  const add = (obj, y = 0) => {
+    if (canBatch && obj.isMesh && !obj.material.transparent) {
+      // Keep the mesh for animation, shell mounts and optic hit tests.
+      // Only its batch is drawn, including during shader warmup.
+      obj.layers.disableAll();
+      e.solids.push({ part: obj, batch: null });
+    } else if (obj.isMesh) obj.castShadow = true;
+    obj.position.y = y;
+    g.add(obj);
+    return obj;
+  };
   if (type === 'drone') {
     e.parts.core = add(new THREE.Mesh(G.drone, body));
     e.parts.cage = add(new THREE.LineSegments(G.droneCage, edgeMat));
@@ -6285,6 +6353,7 @@ const movingCaster = o => o.active;
 function render() {
   for (const branch of scene.children) if (branch.visible && branch.matrixAutoUpdate) branch.updateMatrixWorld();
   packShells();
+  packSolids();
   // The title camera moves independently of the directional shadow map.
   const still = state === 'title' || state === 'paused' || state === 'help' || (state === 'playing' && phase === 'upgrade');
   // Only pylons and cover cast shadows between waves. Reuse their exact

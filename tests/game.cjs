@@ -348,6 +348,11 @@ function harness() {
     render();
     const shell = shellByType.charger;
     check(shell.count === 2, 'batch visible decorations and cull the one behind the camera');
+    const solid = charger.solids.find(s => s.part === charger.parts.body).batch;
+    check(solid.castShadow && solid.count === 3, 'retain off-camera shadow casters');
+    const glow = solid.instanceColor.array;
+    check(glow[0] > glow[3] && Math.abs(glow[0] - charger.body.emissive.r * charger.body.emissiveIntensity) < 1e-5,
+      'windup brightness stays local to the charging instance');
     const x = charger.parts.body.position.x;
     show('paused');
     draw(STEP,0); render();
@@ -359,7 +364,7 @@ function harness() {
     check(renderer.shadowMap.autoUpdate, 'restore moving shadows on resume');
     startSector(2);
     draw(STEP,0); render();
-    check(!shell.visible && !shell.count, 'no stale instances after a sector change');
+    check(!shell.visible && !shell.count && !solid.visible && !solid.count, 'no stale instances after a sector change');
   }
   function checkFiring() {
     const button = (type, button = 0) => renderer.domElement.dispatchEvent(
