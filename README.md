@@ -1,10 +1,16 @@
-# Breach v1.2.4
+# Breach v1.2.5
 
 A neon arena first-person shooter for [Omarchy](https://omarchy.org)'s Game Vibes. Fight sector after sector of a hostile grid, pick an upgrade after each one, and topple a boss every fifth sector: a Warden and the Thumper by turns. It runs endlessly: your score and the furthest sector you reach are saved, along with your best runs, and a run in progress is saved at the start of every sector so you can pick it up later.
 
 It's one HTML file built on three.js. It takes on your desktop's Omarchy theme, with glowing bloom in dark themes.
 
-## What's new in 1.2.4
+## What's new in 1.2.5
+
+- Enemies of the same type share draw calls for their bodies, optics and shadows. Each enemy still flashes and charges independently.
+- The rifle has a shoulder stock visible in tall windows and at wide fields of view. Larger radar contacts and a clearer direction marker help distinguish nearby threats.
+- Results and past runs fit the available space based on the actual scores and dates. The current run is highlighted, and settings controls have clearer selection states.
+
+## 1.2.4
 
 - Pause, settings and upgrade screens reuse the last rendered arena until it changes. Empty arenas reuse their shadow map. Resizing a tiled window batches changes to the 3D buffers.
 - Shader preparation skips duplicate pool entries. Combat updates visit active enemies and occupied blocks of sparks. Radar rings and cover paths are cached.

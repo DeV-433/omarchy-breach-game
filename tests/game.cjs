@@ -914,6 +914,16 @@ function harness() {
     die();
     check(state === 'over' && document.querySelector('#over.show'), 'game over');
     check($('title-best').textContent.includes(formatScore(best)), 'title reflects the latest record');
+    const historyRows = Array.from({ length: 8 }, (_, i) => ({
+      score: 123456789 - i, sector: 127, kills: 3102, acc: 100, time: 6799, date: Date.now(), mode: 1
+    }));
+    renderRuns($('runs-over'), historyRows, historyRows[0]);
+    fitRecords();
+    for (const el of [$('over').firstElementChild, $('runs-over'), $('over').querySelector('.again')]) {
+      const rect = el.getBoundingClientRect();
+      check(rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight,
+        'full leaderboard and restart shortcut fit the viewport');
+    }
     key('Space', ' ');
     check(state === 'playing' && score === 0 && !deployment, 'instant restart');
     tick();
