@@ -971,6 +971,13 @@ function harness() {
       const pixels = () => {
         render();
         const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+        if (cfg.bloom && composer) {
+          const target = composer.readBuffer;
+          check(target.width === w && target.height === h, 'bloom keeps native drawing size');
+          renderer.setRenderTarget(target);
+          check(gl.getParameter(gl.SAMPLES) === 4, '4x HDR antialiasing on SwiftShader');
+          renderer.setRenderTarget(null);
+        }
         const data = new Uint8Array(w * 32 * 4);
         gl.readPixels(0, Math.floor(h/2), w, 32, gl.RGBA, gl.UNSIGNED_BYTE, data);
         check(gl.getError() === gl.NO_ERROR, 'turn render');

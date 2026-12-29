@@ -1,10 +1,16 @@
-# Breach v1.2.7
+# Breach v1.2.8
 
 A neon arena first-person shooter for [Omarchy](https://omarchy.org)'s Game Vibes. Fight sector after sector of a hostile grid, pick an upgrade after each one, and topple a boss every fifth sector: a Warden and the Thumper by turns. It runs endlessly: your score and the furthest sector you reach are saved, along with your best runs, and a run in progress is saved at the start of every sector so you can pick it up later.
 
 It's one HTML file built on three.js. It takes on your desktop's Omarchy theme, with glowing bloom in dark themes.
 
-## What's new in 1.2.7
+## What's new in 1.2.8
+
+- Bloom now keeps the arena and weapon edges smooth with up to 4× multisampling at the selected resolution.
+- The skyline has layers of distant buildings in the sunset haze. Floor panels catch the light from the sky and walls, and cover casts soft contact shadows.
+- The rifle has rounded enamel panels and a recessed rear dial. Cover has inset lights and vents.
+
+## 1.2.7
 
 - The Warden waits for both laser walls to pass you before signaling its next attack. Turret beams switch off when a wall is about 1.1 seconds away, then show their usual 1.4-second warning before firing again.
 
@@ -108,6 +114,7 @@ Breach then appears in Game Vibes in the app launcher (Super + Space).
 - **Motion blur.** Under Display, choose Off, Low (default), Medium or High. Mouse and keyboard turns blur the arena in the direction of motion. The weapon and HUD stay sharp, and aiming down sights reduces the effect. Reduced motion disables it. With bloom on, the game applies blur in the existing output shader. With bloom off, turns require an extra framebuffer copy and draw. Choose Off to avoid that cost.
 - **OLED mode.** Open Display in `?` to switch it on or off. It starts on for dark themes and off for light themes. Dark themes get a black backdrop, deeper floor shadows and softer bloom. In either theme, OLED mode reduces full-screen flashes, lowers HUD brightness and moves the readouts by up to three pixels while keeping the borders and your aim fixed. Reduced motion disables the shift. Menus dim after a minute of inactivity and wake on input.
 - **3D resolution.** Native is the default and stays at 100% render scale (up to 2× device pixel ratio). Existing saved choices are preserved. Dynamic adjusts between 65% and 100% based on sustained frame times. Choose 75% for a fixed lower GPU load. Menus and the HUD stay at full resolution.
+- **Anti-aliasing.** With bloom on, the arena and weapon use 4× multisampling where supported, falling back to 2× or no multisampling. This smooths edges at the selected resolution and increases GPU load. With bloom off, the browser handles canvas anti-aliasing.
 - **Difficulty.** Easy, Normal or Hard, set in the settings and locked in when a run starts. Higher difficulties bring more enemies with stronger attacks, faster reactions, more flanking and better aim against moving targets. They also reduce supplies and narrow the reload windows. Easy scores ×0.6 and Hard scores ×1.6. Past runs show which mode they were played on.
 
 ## Regression tests
