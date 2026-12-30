@@ -125,15 +125,30 @@ browser profile. It never reads or changes your saved scores.
 
 ```bash
 deps=$(mktemp -d)
-npm install --prefix "$deps" --ignore-scripts --no-save playwright-core@1.56.1
+npm install --prefix "$deps" --ignore-scripts --no-save --no-audit --no-fund playwright-core@1.56.1
 NODE_PATH="$deps/node_modules" node tests/game.cjs
 NODE_PATH="$deps/node_modules" node tests/bench.cjs
 ```
 
 Set `CHROME` and `THREE_JS` to override the executable and renderer paths.
-CI verifies the renderer checksum and runs the game in ultrawide and portrait
-windows. It exercises keyboard controls, long frames, pause, restart and saved
-scores. Audio checks decode every clip, render stereo output and exercise
+The game tests default to SwiftShader. For a faster local run on Linux with
+hardware acceleration, set `ANGLE=gl-egl`. Run one or more profiles by name
+to focus on a change. The optional `fullhd` profile runs the dark arena at
+1920×1080.
+
+```bash
+NODE_PATH="$deps/node_modules" node tests/game.cjs systems
+NODE_PATH="$deps/node_modules" ANGLE=gl-egl node tests/game.cjs fullhd
+```
+
+CI verifies the renderer checksum and runs four jobs in parallel. The default
+game profiles are `ultrawide`, `portrait` (light theme and reduced motion) and
+`systems` (audio, difficulty and enemy tactics). The fourth job runs the full
+benchmark. Markdown-only changes skip CI, and newer runs supersede older
+ones for the same event and ref.
+
+The game tests exercise keyboard controls, long frames, pause, restart and
+saved scores. Audio checks decode every clip, render stereo output and exercise
 volume controls, warning cancellation, crowded fights and pause cleanup.
 Startup checks cover input during loading, reduced motion and the fallback for
 browsers without parallel shader compilation. Performance checks cover collision

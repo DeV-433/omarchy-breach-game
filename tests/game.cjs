@@ -1,11 +1,7 @@
 // Replace the animation scheduler only in a disposable copy. Run the actual
 // input, fixed-step, WebGL and persistence code with a controlled frame clock.
-const { chromium } = require('playwright-core');
-const fs = require('node:fs');
-const path = require('node:path');
-const { pathToFileURL } = require('node:url');
+const { withGame, stage } = require('./browser.cjs');
 const assert = require('node:assert/strict');
-const root = path.resolve(__dirname, '..');
 
 // Hold one real compilation open so even a cached load exercises the overlay.
 function holdCompilation() {
@@ -185,6 +181,7 @@ function harness() {
     const row = $('settings').children[index];
     const label = () => row.querySelector('b').textContent;
     const advance = () => row.querySelector('button:last-child').click();
+    const freshRun = state === 'playing';
     show('help');
     if (resume) {
       verify(checkpoint.diff === mode && cfg.difficulty === next, 'checkpoint and preference survive reload');
@@ -196,13 +193,17 @@ function harness() {
       verify(loadRuns().some(r => r.mode === mode) && $('over-stats').textContent.startsWith(names[mode]), 'results mode');
       startRound();
       verify(runDiff === next && DF.name === names[next], 'new run uses changed preference');
-      clearCheckpoint();
       return;
     }
     for (let i=0; i<3 && cfg.difficulty !== mode; i++) advance();
     verify(label() === names[mode], 'select difficulty');
-    show('title');
-    startRound();
+    // Each resume ends by starting the next difficulty. Exercise that
+    // actual new run instead of discarding it and loading another title.
+    if (freshRun) show('playing');
+    else {
+      show('title');
+      startRound();
+    }
     verify(runDiff === mode && DF.name === names[mode], 'start mode');
     close(reserve, [144,96,72], 'reserve');
     show('paused');
@@ -393,7 +394,9 @@ function harness() {
     _muted = false;
     setVolume();
     SFX.tick();
-    await wait(350);
+    const voices = [...fxVoices].map(v => v.src);
+    check(voices.length > 0, 'tick voice started');
+    await Promise.race([ended(voices), wait(1000).then(() => check(false, 'tick still playing'))]);
     check(!fxVoices.size, 'finished voices released');
     localStorage.clear();
   };
@@ -885,10 +888,7 @@ function harness() {
       getComputedStyle($('vitals').firstElementChild).animationName === (shift ? 'hudShift' : 'none'),
       'OLED shifts only the readouts');
     check(getComputedStyle($('crosshair')).translate === 'none', 'fixed aim');
-    if (stage === 'reload') {
-      check(best >= 1234, 'saved best');
-      return;
-    }
+    if (stage === 'reload') check(best >= 1234, 'saved best');
     // The physical A key produces P on this simulated layout.
     key('KeyA', 'P');
     check(state === 'paused', 'layout-aware pause');
@@ -925,7 +925,7 @@ function harness() {
     tick(1);
     check(fpsVal === 1, 'FPS measures unclamped elapsed time');
     check(runTime > before && runTime - before <= 0.10001, 'slow frame clamp');
-    if (stage === 'checkpoint') {
+    if (stage === 'reload') {
       score = 420;
       hp = 37;
       startSector(5);
@@ -975,7 +975,10 @@ function harness() {
           const target = composer.readBuffer;
           check(target.width === w && target.height === h, 'bloom keeps native drawing size');
           renderer.setRenderTarget(target);
-          check(gl.getParameter(gl.SAMPLES) === 4, '4x HDR antialiasing on SwiftShader');
+          const supported = format => gl.getInternalformatParameter(gl.RENDERBUFFER, format, gl.SAMPLES);
+          const color = supported(gl.RGBA16F), depth = supported(gl.DEPTH_COMPONENT24);
+          const expected = [4, 2].find(n => color?.includes(n) && depth?.includes(n)) ?? 0;
+          check(gl.getParameter(gl.SAMPLES) === expected, 'HDR antialiasing matches device support');
           renderer.setRenderTarget(null);
         }
         const data = new Uint8Array(w * 32 * 4);
@@ -1069,74 +1072,84 @@ function harness() {
   };
 }
 
-(async () => {
-  const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'vibes-'));
-  let browser;
-  try {
-    const dir = path.join(tmp, 'game');
-    fs.mkdirSync(dir);
-    fs.copyFileSync(process.env.THREE_JS || path.join(root, '../three.min.js'), path.join(tmp, 'three.min.js'));
-    const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-    const file = path.join(dir, 'index.html');
-    const game = html.replace('renderer.setAnimationLoop(frame);', () => '(' + harness + ')();');
-    browser = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/chromium',
-      args: ['--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
-    const errors = [];
-    for (const [width, height, light] of [[1260, 540, false], [420, 720, true]]) {
-      const page = await browser.newPage({ viewport: { width, height } });
-      await page.emulateMedia({ reducedMotion: light ? 'reduce' : 'no-preference' });
-      if (light) await page.addInitScript(() => {
-        const gl = WebGL2RenderingContext.prototype, get = gl.getExtension;
-        gl.getExtension = function(name) {
-          return name === 'KHR_parallel_shader_compile' ? null : get.call(this, name);
-        };
-      });
-      page.on('pageerror', error => errors.push(error.message));
-      page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
-      const palette = light ? { mode: 'light', background: '#eff1f5', foreground: '#4c4f69', accent: '#1e66f5' } : {};
-      const url = pathToFileURL(file).href + '#palette=' + encodeURIComponent(JSON.stringify(palette));
-      const run = stage => page.evaluate(stage => window.runChecks(stage), stage);
-      fs.writeFileSync(file, game.replace('await warmup();', () => '(' + holdCompilation + ')(); await warmup();'));
+const profiles = {
+  ultrawide: { width: 1260, height: 540 },
+  portrait: { width: 420, height: 720 },
+  systems: { width: 800, height: 450 },
+  fullhd: { width: 1920, height: 1080 }
+};
+
+async function runProfile(name, page, url) {
+  const ready = () => page.waitForFunction(() => typeof window.runChecks === 'function');
+  const reload = async () => { await page.reload(); await ready(); };
+  if (name === 'systems') {
+    await stage('audio', async () => {
       await page.goto(url);
-      await page.waitForFunction(() => typeof window.finishCompile === 'function');
-      assert.equal(await page.locator('#loading').isVisible(), true);
-      assert.equal(await page.locator('#title').isVisible(), false);
-      assert.equal(await page.locator('#loading i').evaluate(el =>
-        getComputedStyle(el, '::before').animationName === 'none'), light);
-      await page.keyboard.press('Space');
-      await page.mouse.click(width / 2, height / 2);
-      await page.evaluate(() => window.finishCompile());
-      fs.writeFileSync(file, game);
-      // Module evaluation waits for both shader preparation and sound decoding.
-      const ready = () => page.waitForFunction(() => typeof window.runChecks === 'function');
-      const reload = async () => { await page.reload(); await ready(); };
       await ready();
-      if (!light) {
-        await page.evaluate(() => window.checkAudio());
+      await page.evaluate(() => window.checkAudio());
+    });
+    await reload();
+    for (const mode of [0,1,2]) {
+      await stage(['easy','normal','hard'][mode], async () => {
+        await page.evaluate(m => window.checkDifficulty(m,false), mode);
         await reload();
-      }
-      console.log(await run('round'));
-      await reload();
-      await run('reload');
-      await reload();
-      await run('checkpoint');
-      await reload();
-      await run('restore');
-      await page.evaluate(() => window.checkRecovery());
-      if (!light) {
-        await page.evaluate(() => localStorage.clear());
-        for (const mode of [0,1,2]) {
-          await reload();
-          await page.evaluate(m => window.checkDifficulty(m,false), mode);
-          await reload();
-          await page.evaluate(m => window.checkDifficulty(m,true), mode);
-        }
-      }
+        await page.evaluate(m => window.checkDifficulty(m,true), mode);
+      });
+    }
+    return;
+  }
+
+  const light = name === 'portrait';
+  await page.emulateMedia({ reducedMotion: light ? 'reduce' : 'no-preference' });
+  // Only the first navigation holds compilation. Reloads exercise the
+  // unmodified startup sequence with the same origin and saved data.
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('loaded')) window.holdFirstCompile = true;
+    sessionStorage.setItem('loaded', '1');
+  });
+  if (light) await page.addInitScript(() => {
+    const gl = WebGL2RenderingContext.prototype, get = gl.getExtension;
+    gl.getExtension = function(name) {
+      return name === 'KHR_parallel_shader_compile' ? null : get.call(this, name);
+    };
+  });
+  const palette = light ? { mode: 'light', background: '#eff1f5', foreground: '#4c4f69', accent: '#1e66f5' } : {};
+  await stage('loading', async () => {
+    await page.goto(url + '#palette=' + encodeURIComponent(JSON.stringify(palette)));
+    await page.waitForFunction(() => typeof window.finishCompile === 'function');
+    assert.equal(await page.locator('#loading').isVisible(), true);
+    assert.equal(await page.locator('#title').isVisible(), false);
+    assert.equal(await page.locator('#loading i').evaluate(el =>
+      getComputedStyle(el, '::before').animationName === 'none'), light);
+    await page.keyboard.press('Space');
+    await page.mouse.click(profiles[name].width / 2, profiles[name].height / 2);
+    await page.evaluate(() => window.finishCompile());
+    await ready();
+  });
+  for (const phase of ['round','reload','restore']) {
+    await stage(phase, async () => {
+      if (phase !== 'round') await reload();
+      await page.evaluate(phase => window.runChecks(phase), phase);
+    });
+  }
+  await stage('WebGL recovery', () => page.evaluate(() => window.checkRecovery()));
+}
+
+async function main() {
+  const selected = process.argv.slice(2);
+  if (!selected.length) selected.push('ultrawide','portrait','systems');
+  for (const name of selected) assert.ok(Object.hasOwn(profiles, name), 'Unknown test profile: ' + name);
+  await withGame({
+    script: '(' + harness + ')();',
+    beforeWarmup: 'if (window.holdFirstCompile) (' + holdCompilation + ')();',
+    args: ['--autoplay-policy=no-user-gesture-required']
+  }, async (newPage, url) => {
+    for (const name of selected) {
+      const page = await newPage(profiles[name]);
+      await stage(name, () => runProfile(name, page, url));
       await page.close();
     }
-    assert.deepEqual(errors, []);
-  } finally {
-    await browser?.close();
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
-})().catch(error => { console.error(error); process.exitCode = 1; });
+  });
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

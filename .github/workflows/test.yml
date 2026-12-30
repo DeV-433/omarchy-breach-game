@@ -1,20 +1,47 @@
 name: Regression tests
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    paths-ignore: ['**/*.md']
+  pull_request:
+    paths-ignore: ['**/*.md']
+  workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [ultrawide, portrait, systems, benchmark]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - name: Verify Game Vibes renderer and run browser tests
+      - name: Verify Game Vibes renderer
         run: |
-          export THREE_JS="$RUNNER_TEMP/three.min.js"
-          curl --fail --location --retry 3 https://raw.githubusercontent.com/basecamp/omarchy/0a5bc4f10a3437b84b7739766c876c3cf923c907/default/games/vibes/three.min.js -o "$THREE_JS"
-          echo "c42075bf2cfe20f15be5659c2fd8993ed631ff0a513ef3bbfad09ad0c7c13f1c  $THREE_JS" | sha256sum -c -
-          npm install --prefix "$RUNNER_TEMP" --ignore-scripts --no-save playwright-core@1.56.1
-          CHROME="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/node_modules" node tests/game.cjs
-          ANGLE=swiftshader CHROME="$(command -v google-chrome)" NODE_PATH="$RUNNER_TEMP/node_modules" node tests/bench.cjs
+          curl --fail --location --retry 3 https://raw.githubusercontent.com/basecamp/omarchy/0a5bc4f10a3437b84b7739766c876c3cf923c907/default/games/vibes/three.min.js -o "$RUNNER_TEMP/three.min.js"
+          echo "c42075bf2cfe20f15be5659c2fd8993ed631ff0a513ef3bbfad09ad0c7c13f1c  $RUNNER_TEMP/three.min.js" | sha256sum -c -
+      - name: Install browser driver
+        run: npm install --prefix "$RUNNER_TEMP" --ignore-scripts --no-save --no-audit --no-fund playwright-core@1.56.1
+      - name: Run ${{ matrix.suite }}
+        env:
+          ANGLE: swiftshader
+          THREE_JS: ${{ runner.temp }}/three.min.js
+          NODE_PATH: ${{ runner.temp }}/node_modules
+          SUITE: ${{ matrix.suite }}
+        run: |
+          CHROME="$(command -v google-chrome)"
+          export CHROME
+          if [[ "$SUITE" == benchmark ]]; then
+            node tests/bench.cjs
+          else
+            node tests/game.cjs "$SUITE"
+          fi
